@@ -3,7 +3,7 @@
         "id":  "VRAMWIZ.SYNC_AutoWriting",
         "name":  "自動筆記",
         "type":  "フィルタプラグイン",
-        "summary":  "入力した文章をペンや筆で書くようにアニメーション表示。フォント別の書き順編集・学習保存に対応",
+        "summary":  "文章を手書きで表示し、フォントごとに書き順を編集・保存",
         "description":  "https://raw.githubusercontent.com/vramwiz/SYNC_AutoWriting/refs/heads/main/README.md",
         "author":  "VRAMの魔術師",
         "repoURL":  "https://github.com/vramwiz/SYNC_AutoWriting/",
@@ -36,10 +36,9 @@
                          }
                      ],
         "tags":  [
-                     "文字",
-                     "筆記",
-                     "アニメーション"
-                 ],
+          "文字",
+          "アニメーション"
+        ],
         "dependencies":  [
 
                          ],
