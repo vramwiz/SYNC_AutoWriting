@@ -2,14 +2,9 @@
 
 自動筆記（SYNC_AutoWriting）: Copyright (c) 2026 VRAMの魔術師
 
-ソースコードは参照元と同じGNU General Public License v3.0（GPL-3.0-only）です。全文は [LICENSE](LICENSE)。SDK由来の定義にはMITライセンスの表示も維持します。
+ソースコードは参照元と同じGNU General Public License v3.0（GPL-3.0-only）です。全文は [LICENSE](LICENSE)。
 
-## AviUtl ExEdit2 Plugin SDK
-
-- Copyright (c) 2025 Kenkun
-- MIT License
-- 対象: `Source/Lib/AviUtl2FilterTypes.pas` の型定義、コールバック、編集APIのABI。
-- 全文: [ThirdParty/LICENSE.AviUtl2-SDK.txt](ThirdParty/LICENSE.AviUtl2-SDK.txt)
+AviUtl2との接続には、VRAMの魔術師が作成したDelphi用SDKを使用しています。
 
 ## 継承元
 

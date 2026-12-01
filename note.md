@@ -23,7 +23,7 @@
 - 2026-11-19のユーザー指定により、筆順の個別修正中はビルド・検査と通常フォルダーへのRelease配置まで行う。配布準備を再開する時に、検査済みReleaseを使ってZIPとカタログのハッシュをまとめて更新・照合する。
 - `setup/make_release_zip.bat`から同フォルダーのPowerShellを実行する。通常のRelease AUF2を読み取り、`setup/SYNC_AutoWriting.zip`を作成し、カタログ末尾の`XXH3_128`を梱包した実物から更新する。
 - 本体の`AW_VERSION`とDPROJのWindowsファイル情報を公開番号へそろえる。v1.0.0では製品バージョン1.0.0・ファイルバージョン1.0.0.0。Debugフラグは構成に従う。バッチは内部番号、Debug本体、別製品、JSONとの不一致を拒否する。
-- ZIPは `SYNC_AutoWriting/` 以下のAUF2・README・LICENSE・THIRD_PARTY_NOTICES・SDK/CCライセンスと、書き順参照のbin・出典・Manifest・元のライセンス表示の計11ファイル。フォント、ユーザー学習、AUP2、開発ログは同梱しない。READMEの画像・ZIP外の開発資料は公開バージョンのGitHubタグへリンクする。
+- ZIPは `SYNC_AutoWriting/` 以下のAUF2・README・LICENSE・THIRD_PARTY_NOTICES・書き順データのCCライセンスと、書き順参照のbin・出典・Manifest・元のライセンス表示の計10ファイル。フォント、ユーザー学習、AUP2、開発ログは同梱しない。READMEの画像・ZIP外の開発資料は公開バージョンのGitHubタグへリンクする。
 - `-ReleaseDirectory`で梱包元を指定できる。xxHashは `Win64/Dependencies/xxHash-0.8.4/xxhsum.exe`、PATH、または`-XxhsumPath`を使用する。ビルド・ホスト起動・ネットワーク公開はバッチから実行しない。
 - JSONの公開日は実際の公開日に合わせる。現在の準備日は2026-11-18。公開日が変わった場合は`release_date`を更新してからZIPとJSONを確認する。
 

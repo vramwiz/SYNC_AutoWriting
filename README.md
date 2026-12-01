@@ -110,4 +110,4 @@ AviUtl2側の「ペン」グループは、種類 → 速度 → 移動速度 �
 
 配布ZIPとカタログJSONの作成手順は [setup/README.md](setup/README.md) を参照してください。
 
-ソースコードのライセンスはGPL-3.0-only。[LICENSE](LICENSE) と [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) を参照してください。
+ソースコードのライセンスはGPL-3.0-only。[LICENSE](LICENSE) と [COMPONENT_NOTICES.md](COMPONENT_NOTICES.md) を参照してください。
