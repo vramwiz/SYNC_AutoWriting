@@ -21,9 +21,10 @@ var
   TextItem: TFILTER_ITEM_TEXT;
   DetailsItem: TFILTER_ITEM_STRING;
   Tracks: array[0..9] of TFILTER_ITEM_TRACK;
-  PenItem: TFILTER_ITEM_SELECT;
+  PenItem,HandItem: TFILTER_ITEM_SELECT;
   InkColorItem: TFILTER_ITEM_COLOR;
   PenOptions: array[0..6] of TFILTER_ITEM_SELECT_ITEM;
+  HandOptions: array[0..3] of TFILTER_ITEM_SELECT_ITEM;
   SettingsButton: TFILTER_ITEM_BUTTON;
   PenGroup,PenGroupEnd: TFILTER_ITEM_GROUP;
   HideDetails: TFILTER_ITEM_HIDE_RULE;
@@ -43,13 +44,15 @@ begin
   Result.LightX:=SafeNumber(Tracks[6].Value,-100,-400,400); Result.LightY:=SafeNumber(Tracks[7].Value,-100,-400,400);
   Result.PenSize:=SafeNumber(Tracks[8].Value,100,30,300)/100;
   Result.Pen:=PenFromChoiceValue(PenItem.Value);
+  if (HandItem.Value>=Ord(Low(TWritingHandMode))) and (HandItem.Value<=Ord(High(TWritingHandMode))) then
+    Result.Hand:=TWritingHandMode(HandItem.Value);
   Result.InkColor:=(Cardinal(InkColorItem.R) shl 16) or (Cardinal(InkColorItem.G) shl 8) or InkColorItem.B;
 end;
 
 procedure OpenSettings(Edit: PEDIT_SECTION; Obj: OBJECT_HANDLE; Effect,Item: PWideChar); cdecl;
 var S,Original,Details,Current,Stored: TWritingSettings; Target: string;
-  Names: array[0..9] of string; OldValues,NewValues: array[0..9] of UTF8String;
-  I,J: Integer; P: PAnsiChar; Updated: array[0..9] of Boolean;
+  Names: array[0..10] of string; OldValues,NewValues: array[0..10] of UTF8String;
+  I,J: Integer; P: PAnsiChar; Updated: array[0..10] of Boolean; Hand: TWritingHandMode;
   function GetValue(const Name: string; const Fallback: string): UTF8String;
   var Value: PAnsiChar;
   begin
@@ -64,7 +67,7 @@ begin
     Target:=Effect; S:=ReadAutoWritingSettings; Current:=S;
     Names[0]:='詳細設定'; Names[1]:='表示文字列'; Names[2]:='ペン種類'; Names[3]:='ペン速度'; Names[4]:='ペン角度';
     Names[5]:='光源X'; Names[6]:='光源Y'; Names[7]:='ペンサイズ';
-    Names[8]:='文字色'; Names[9]:='ペンの移動速度';
+    Names[8]:='文字色'; Names[9]:='ペンの移動速度'; Names[10]:='手の表示';
     OldValues[0]:=GetValue(Names[0],SettingsJSON(S));
     OldValues[1]:=GetValue(Names[1],EncodeHostText(S.Text));
     OldValues[2]:=GetValue(Names[2],string(AW_PEN_NAMES[S.Pen]));
@@ -75,10 +78,13 @@ begin
     OldValues[7]:=GetValue(Names[7],FloatToStr(S.PenSize*100,TFormatSettings.Invariant));
     OldValues[8]:=GetValue(Names[8],IntToHex(S.InkColor,6));
     OldValues[9]:=GetValue(Names[9],FloatToStr(S.MoveSpeed,TFormatSettings.Invariant));
+    OldValues[10]:=GetValue(Names[10],string(AW_HAND_NAMES[S.Hand]));
     ReadSettingsJSON(string(OldValues[0]),S); S.Text:=DecodeHostText(string(OldValues[1]));
     Stored:=S;
     for I:=Ord(Low(TPenKind)) to Ord(High(TPenKind)) do
       if string(OldValues[2])=string(AW_PEN_NAMES[TPenKind(I)]) then S.Pen:=TPenKind(I);
+    for Hand:=Low(TWritingHandMode) to High(TWritingHandMode) do
+      if string(OldValues[10])=string(AW_HAND_NAMES[Hand]) then S.Hand:=Hand;
     S.Speed:=SafeNumber(StrToFloatDef(string(OldValues[3]),S.Speed,TFormatSettings.Invariant),240,1,10000);
     S.MoveSpeed:=SafeNumber(StrToFloatDef(string(OldValues[9]),Current.MoveSpeed,TFormatSettings.Invariant),0,0,10000);
     S.PenAngle:=SafeNumber(StrToFloatDef(string(OldValues[4]),Current.PenAngle,TFormatSettings.Invariant),35,-180,180);
@@ -100,6 +106,7 @@ begin
     NewValues[7]:=UTF8String(FloatToStr(S.PenSize*100,TFormatSettings.Invariant));
     NewValues[8]:=UTF8String(IntToHex(S.InkColor,6));
     NewValues[9]:=UTF8String(FloatToStr(S.MoveSpeed,TFormatSettings.Invariant));
+    NewValues[10]:=UTF8String(AW_HAND_NAMES[S.Hand]);
     // ダイアログで変更しなかった数値の中間点やホスト側の表記を保持する。
     if S.Speed=Original.Speed then NewValues[3]:=OldValues[3];
     if S.MoveSpeed=Original.MoveSpeed then NewValues[9]:=OldValues[9];
@@ -108,6 +115,7 @@ begin
     if S.LightY=Original.LightY then NewValues[6]:=OldValues[6];
     if S.PenSize=Original.PenSize then NewValues[7]:=OldValues[7];
     if S.InkColor=Original.InkColor then NewValues[8]:=OldValues[8];
+    if S.Hand=Original.Hand then NewValues[10]:=OldValues[10];
     FillChar(Updated,SizeOf(Updated),0);
     try
       for I:=0 to High(Names) do
@@ -133,7 +141,7 @@ begin
 end;
 
 procedure RegisterAutoWritingParameters;
-var S: TWritingSettings; P: TPenKind; I: Integer;
+var S: TWritingSettings; P: TPenKind; I: Integer; Hand: TWritingHandMode;
 begin
   S:=DefaultWritingSettings; DefaultText:=S.Text; DefaultDetails:=SettingsJSON(S);
   AddText(TextItem,'表示文字列',PChar(DefaultText));
@@ -153,6 +161,13 @@ begin
   AddTrack(Tracks[8],'ペンサイズ',100,30,300,0.01);
   AddTrack(Tracks[5],'ペン角度',S.PenAngle,-180,180,0.1);
   AddTrack(Tracks[6],'光源X',S.LightX,-400,400,1); AddTrack(Tracks[7],'光源Y',S.LightY,-400,400,1);
+  FillChar(HandOptions,SizeOf(HandOptions),0);
+  for Hand:=Low(TWritingHandMode) to High(TWritingHandMode) do
+  begin
+    HandOptions[Ord(Hand)].Name:=AW_HAND_NAMES[Hand];
+    HandOptions[Ord(Hand)].Value:=Ord(Hand);
+  end;
+  AddSelect(HandItem,'手の表示',Ord(S.Hand),@HandOptions[0]);
   AddGroup(PenGroupEnd,#0,1);
   AddButton(SettingsButton,'設定',OpenSettings);
 end;

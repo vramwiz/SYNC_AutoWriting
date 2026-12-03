@@ -12,6 +12,7 @@ AviUtl2との接続には、VRAMの魔術師が作成したDelphi用SDKを使用
 - **SYNC_AquaFX / SYNC_ParticleFX / SYNC_Mine / SYNC_PhotoShot / SYNC_Nicomea**: 参照元を経由した共通基盤とビルド構成の由来。
 - **Syncroh2 / SYNC_Lyrics**: `PluginFilterTable.pas` の登録処理の由来。
 - **Aul2AudioFilter**: 編集APIで標準項目へ反映する方式の由来。
+- **SYNC_Hand**（同作者、GPL-3.0-only、コミット `8678454f51d1bf7cfb31a08e0b49a7e98ae4634b`）: `Source/Hand` の3Dメッシュ生成・表面の細部・指の変形処理の由来。自動筆記用に、骨の方向を渡して握り姿勢を生成する処理を追加しています。
 
 setupの配布処理はWeatherFXを参照して継承し、SYNC_AutoWriting用に製品名・パス・カタログとバージョン検証を変更しています。
 

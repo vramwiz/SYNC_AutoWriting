@@ -17,6 +17,7 @@ const
 type
   // 既存4種の保存番号0..3を変えず、新しい種類を末尾に追加する。
   TPenKind = (pkPencil, pkBallpoint, pkFountain, pkBrush, pkNone, pkQuill);
+  TWritingHandMode = (whHidden, whRight, whLeft);
   TCharacterKind = (ckKanji, ckHiragana, ckKatakana, ckNumber, ckLatin, ckSymbol);
   TWritingSettings = record
     Text, FontName: string;
@@ -29,6 +30,7 @@ type
     X, Y, Scale, Transparency, Speed: Double;
     MoveSpeed: Double; // 文字間移動の px/秒。0はSpeedに連動する。
     Pen: TPenKind;
+    Hand: TWritingHandMode;
   end;
   TStroke = record
     ID: Integer;
@@ -55,6 +57,7 @@ type
 const
   AW_PEN_NAMES: array[TPenKind] of PWideChar = ('鉛筆','ボールペン','万年筆','毛筆','無し','羽ペン');
   AW_PEN_ORDER: array[0..5] of TPenKind = (pkPencil,pkBallpoint,pkFountain,pkBrush,pkQuill,pkNone);
+  AW_HAND_NAMES: array[TWritingHandMode] of PWideChar = ('非表示','右利き','左利き');
 
 function PenChoiceValue(Pen: TPenKind): Integer;
 function PenFromChoiceValue(Value: Integer): TPenKind;

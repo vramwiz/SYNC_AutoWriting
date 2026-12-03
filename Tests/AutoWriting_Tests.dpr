@@ -25,6 +25,12 @@ uses System.SysUtils, System.Classes, System.Math, System.Types, System.Hash,
   AutoWriting_Fonts in '..\Source\Common\AutoWriting_Fonts.pas',
   AutoWriting_FontCatalog in '..\Source\Common\AutoWriting_FontCatalog.pas',
   AutoWriting_Renderer in '..\Source\Common\AutoWriting_Renderer.pas',
+  AutoWriting_Hand in '..\Source\Common\AutoWriting_Hand.pas',
+  AutoWriting_Pen in '..\Source\Common\AutoWriting_Pen.pas',
+  Hand_Mesh in '..\Source\Hand\Hand_Mesh.pas',
+  Hand_Details in '..\Source\Hand\Hand_Details.pas',
+  Hand_Model in '..\Source\Hand\Hand_Model.pas',
+  Hand_Pose in '..\Source\Hand\Hand_Pose.pas',
   AutoWriting_PenTests in 'AutoWriting_PenTests.pas',
   AutoWriting_ReferenceTests in 'AutoWriting_ReferenceTests.pas',
   AutoWriting_LayoutTests in 'AutoWriting_LayoutTests.pas',
@@ -44,7 +50,7 @@ var
   Table: PFILTER_PLUGIN_TABLE;
   TextItem: PFILTER_ITEM_TEXT;
   DetailsItem: PFILTER_ITEM_STRING;
-  PenItem: PFILTER_ITEM_SELECT;
+  PenItem,HandItem: PFILTER_ITEM_SELECT;
   InkColorItem: PFILTER_ITEM_COLOR;
   Tracks: array[0..9] of PFILTER_ITEM_TRACK;
   Button: PFILTER_ITEM_BUTTON;
@@ -53,7 +59,7 @@ var
   TextBacking,DetailBacking,OutputDirectory: string;
   Renderer: TWritingRenderer;
   SetCount,Tests: Integer;
-  DialogHandle,MemoHandle,PageHandle,PenHandle,AngleHandle,ApplyHandle: HWND;
+  DialogHandle,MemoHandle,PageHandle,PenHandle,HandHandle,AngleHandle,ApplyHandle: HWND;
   LightXHandle,LightYHandle: HWND;
   PenSizeHandle,MoveSpeedHandle: HWND;
   ChangeAngleInDialog,UILayoutOnly: Boolean;
@@ -61,7 +67,7 @@ var
   UITimer: UINT_PTR;
   UIStage,UICount,UIEdits,DialogPenChoice,DialogInitialPenChoice: Integer;
   UIError: string;
-  UIValues: array[0..9] of UTF8String;
+  UIValues: array[0..10] of UTF8String;
   EditingTimer: UINT_PTR;
   EditingStage,EditingTicks,EditingInitialCount: Integer;
   EditingStrokeList: HWND;
@@ -112,6 +118,7 @@ begin
   Tracks[3]^.Value:=S.Transparency; Tracks[4]^.Value:=S.Speed; Tracks[5]^.Value:=S.PenAngle; PenItem^.Value:=PenChoiceValue(S.Pen);
   Tracks[6]^.Value:=S.LightX; Tracks[7]^.Value:=S.LightY;
   Tracks[8]^.Value:=S.PenSize*100; Tracks[9]^.Value:=S.MoveSpeed;
+  HandItem^.Value:=Ord(S.Hand);
   InkColorItem^.R:=Byte(S.InkColor shr 16); InkColorItem^.G:=Byte(S.InkColor shr 8);
   InkColorItem^.B:=Byte(S.InkColor);
 end;
@@ -156,6 +163,7 @@ begin
     if Name='表示文字列' then TextItem:=PFILTER_ITEM_TEXT(P^);
     if Name='詳細設定' then if string(PItem(P^)^.ItemType)='string' then DetailsItem:=PFILTER_ITEM_STRING(P^);
     if Name='ペン種類' then PenItem:=PFILTER_ITEM_SELECT(P^);
+    if Name='手の表示' then HandItem:=PFILTER_ITEM_SELECT(P^);
     if Name='文字色' then InkColorItem:=PFILTER_ITEM_COLOR(P^);
     if Name='設定' then Button:=PFILTER_ITEM_BUTTON(P^);
     if Name='X座標' then Tracks[0]:=PFILTER_ITEM_TRACK(P^);
@@ -170,7 +178,7 @@ begin
     if Name='ペンサイズ' then Tracks[8]:=PFILTER_ITEM_TRACK(P^);
     Inc(P);
   end;
-  Check(N=18,'Expected 14 visible parameters, two pen group markers, hidden details and hiding rule');
+  Check(N=19,'Expected 15 visible parameters, two pen group markers, hidden details and hiding rule');
   Check((TextItem<>nil) and (DetailsItem<>nil) and (PenItem<>nil) and (Button<>nil),'Missing parameters');
   Check((InkColorItem<>nil) and (InkColorItem^.R=255) and (InkColorItem^.G=255) and
     (InkColorItem^.B=255),'Host ink color must be registered with a white default');
@@ -187,6 +195,15 @@ begin
     if I>0 then Check(Choice^.Value>PenChoiceValue(AW_PEN_ORDER[I-1]),'Host identifier order must match the display order'); Inc(Choice);
   end;
   Check(Choice^.Name=nil,'Pen list must have six choices and a nil terminator');
+  Check((HandItem<>nil) and (HandItem^.Value=Ord(whHidden)),'Hand must default to hidden');
+  Choice:=Pointer(HandItem^.List);
+  for I:=Ord(Low(TWritingHandMode)) to Ord(High(TWritingHandMode)) do
+  begin
+    Check((Choice^.Value=I) and (string(Choice^.Name)=string(AW_HAND_NAMES[TWritingHandMode(I)])),
+      'Hand choice label or stored ID mismatch');
+    Inc(Choice);
+  end;
+  Check(Choice^.Name=nil,'Hand choice list must be nil-terminated');
 end;
 
 procedure TestSettingsAndLearning;
@@ -769,6 +786,7 @@ begin
   if string(Item)='光源Y' then Result:=PAnsiChar(UIValues[6]);
   if string(Item)='ペンサイズ' then Result:=PAnsiChar(UIValues[7]);
   if string(Item)='文字色' then Result:=PAnsiChar(UIValues[8]);
+  if string(Item)='手の表示' then Result:=PAnsiChar(UIValues[10]);
 end;
 
 function UISet(Handle: OBJECT_HANDLE; Effect,Item: PWideChar; Value: PAnsiChar): Boolean; cdecl;
@@ -785,6 +803,7 @@ begin
   if string(Item)='光源X' then begin UIValues[5]:=UTF8String(Value); Result:=True end;
   if string(Item)='光源Y' then begin UIValues[6]:=UTF8String(Value); Result:=True end;
   if string(Item)='ペンサイズ' then begin UIValues[7]:=UTF8String(Value); Result:=True end;
+  if string(Item)='手の表示' then begin UIValues[10]:=UTF8String(Value); Result:=True end;
   if string(Item)='文字色' then begin UIValues[8]:=UTF8String(Value);
     Color:=StrToIntDef('$'+string(UIValues[8]),$FFFFFF); InkColorItem^.R:=Byte(Color shr 16);
     InkColorItem^.G:=Byte(Color shr 8); InkColorItem^.B:=Byte(Color); Result:=True end;
@@ -806,6 +825,7 @@ begin
   if string(Name)='TMemo' then MemoHandle:=Wnd;
   if string(Name)='TPageControl' then PageHandle:=Wnd;
   if (string(Name)='TComboBox') and (SendMessage(Wnd,CB_GETCOUNT,0,0)=6) then PenHandle:=Wnd;
+  if (string(Name)='TComboBox') and (SendMessage(Wnd,CB_GETCOUNT,0,0)=3) then HandHandle:=Wnd;
   if (string(Name)='TSpinEdit') and (string(Text)='35') then AngleHandle:=Wnd;
   if (string(Name)='TSpinEdit') and (string(Text)='315') then MoveSpeedHandle:=Wnd;
   if (string(Name)='TSpinEdit') and (string(Text)='-100') then LightXHandle:=Wnd;
@@ -940,12 +960,17 @@ begin
         CaptureDialog('ui_preview.png');
         SendMessage(MemoHandle,WM_SETTEXT,0,LPARAM(PChar('自'+sLineBreak+'本文\nの更新')));
         Check(SendMessage(PenHandle,CB_GETCURSEL,0,0)=DialogInitialPenChoice,'Initial pen choice must reflect the saved visibility');
+        Check(HandHandle<>0,'Missing hand mode control');
+        Check(SendMessage(HandHandle,CB_GETCURSEL,0,0)=Ord(whRight),'Dialog must read the target hand mode, not the current registered item');
         SendMessage(PenHandle,CB_SETCURSEL,DialogPenChoice,0);
         SendMessage(GetParent(PenHandle),WM_COMMAND,(GetDlgCtrlID(PenHandle) and $FFFF) or (CBN_SELCHANGE shl 16),LPARAM(PenHandle));
         Check(AngleHandle<>0,'Missing pen-angle control');
         Check(MoveSpeedHandle<>0,'Missing movement speed control');
         if ChangeAngleInDialog then
         begin
+          SendMessage(HandHandle,CB_SETCURSEL,Ord(whLeft),0);
+          SendMessage(GetParent(HandHandle),WM_COMMAND,
+            (GetDlgCtrlID(HandHandle) and $FFFF) or (CBN_SELCHANGE shl 16),LPARAM(HandHandle));
           SendMessage(MoveSpeedHandle,WM_SETTEXT,0,LPARAM(PChar('720')));
           SendMessage(GetParent(MoveSpeedHandle),WM_COMMAND,
             (GetDlgCtrlID(MoveSpeedHandle) and $FFFF) or (EN_CHANGE shl 16),LPARAM(MoveSpeedHandle));
@@ -1020,6 +1045,7 @@ begin
   begin
   if UILayoutOnly and (Mode>2) then Break;
   DialogHandle:=0; MemoHandle:=0; PageHandle:=0; PenHandle:=0; AngleHandle:=0;
+  HandHandle:=0;
   LightXHandle:=0; LightYHandle:=0; PenSizeHandle:=0; MoveSpeedHandle:=0;
   ApplyHandle:=0; PreviewSurface:=0; EditorSurface:=0; UIStage:=0; UICount:=0; UIEdits:=0; UIError:='';
   ChangeAngleInDialog:=(Mode=1) and not UILayoutOnly;
@@ -1034,13 +1060,16 @@ begin
   UIValues[5]:='-100.25,180,1'; UIValues[6]:='-140.25,160,1'; UIValues[7]:='100.005,200,1';
   UIValues[8]:=UTF8String(IntToHex(S.InkColor,6));
   UIValues[9]:='315.25,600,1';
+  UIValues[10]:=UTF8String(AW_HAND_NAMES[whRight]);
   Edit.GetObjectItemValue:=UIGet; Edit.SetObjectItemValue:=UISet;
   UITimer:=SetTimer(0,0,250,@UITick);
   Check(UITimer<>0,'Cannot start UI test timer');
   try Button^.Callback2(@Edit,Pointer(1234),'自動筆記:2','設定')
   finally if UITimer<>0 then KillTimer(0,UITimer) end;
   Check(UIError='','Settings UI failure: '+UIError); Check(UIStage=5,'Settings UI did not finish');
-  Check(UIEdits=2+Ord(ChangeAngleInDialog)*6+Ord(UILayoutOnly),Format('Only changed host items should be saved (mode %d, writes %d)',[Mode,UIEdits]));
+  Check(UIEdits=2+Ord(ChangeAngleInDialog)*7+Ord(UILayoutOnly),Format('Only changed host items should be saved (mode %d, writes %d)',[Mode,UIEdits]));
+  Check(string(UIValues[10])=string(AW_HAND_NAMES[TWritingHandMode(Ord(whRight)+Ord(ChangeAngleInDialog))]),
+    'Dialog must write the hand choice only after it is changed');
   if UILayoutOnly then
   begin
     R:=DefaultWritingSettings; ReadSettingsJSON(string(UIValues[0]),R);
@@ -1668,6 +1697,7 @@ begin
     PenTests.SavePNG:=SavePNG; PenTests.Renderer:=Renderer; PenTests.PenSizeTrack:=Tracks[8];
     PenTests.DetailsItem:=DetailsItem;
     PenTests.PenItem:=PenItem;
+    PenTests.HandItem:=HandItem;
     if (ParamCount>=3) and (ParamStr(3)='--glyph-samples') then RenderGlyphSamples
     else if (ParamCount>=3) and (ParamStr(3)='--demo-only') then RenderDemo
     else if UILayoutOnly then TestSettingsDialog

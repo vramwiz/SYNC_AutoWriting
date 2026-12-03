@@ -42,7 +42,7 @@
         <GenDll>true</GenDll>
         <DCC_ExeOutput>.\$(Platform)\$(Config)</DCC_ExeOutput>
         <DCC_Namespace>System;Xml;Data;Datasnap;Web;Soap;Winapi;Vcl;$(DCC_Namespace)</DCC_Namespace>
-        <DCC_UnitSearchPath>.\Source\Common;.\Source\Lib;.\Source\Lib\FilterTable;.\Source\Plugin\Filter;.\Source\UI;$(DCC_UnitSearchPath)</DCC_UnitSearchPath>
+        <DCC_UnitSearchPath>.\Source\Common;.\Source\Hand;.\Source\Lib;.\Source\Lib\FilterTable;.\Source\Plugin\Filter;.\Source\UI;$(DCC_UnitSearchPath)</DCC_UnitSearchPath>
         <SanitizedProjectName>SYNC_AutoWriting</SanitizedProjectName>
         <Custom_Styles>&quot;Windows Modern Dark|VCLSTYLE|$(BDSCOMMONDIR)\Styles\WindowsModernDark.vsf&quot;</Custom_Styles>
         <VerInfo_IncludeVerInfo>true</VerInfo_IncludeVerInfo>
@@ -115,6 +115,12 @@
         <DCCReference Include="Source\Common\AutoWriting_Learning.pas"/>
         <DCCReference Include="Source\Common\AutoWriting_Fonts.pas"/>
         <DCCReference Include="Source\Common\AutoWriting_FontCatalog.pas"/>
+        <DCCReference Include="Source\Hand\Hand_Mesh.pas"/>
+        <DCCReference Include="Source\Hand\Hand_Details.pas"/>
+        <DCCReference Include="Source\Hand\Hand_Model.pas"/>
+        <DCCReference Include="Source\Hand\Hand_Pose.pas"/>
+        <DCCReference Include="Source\Common\AutoWriting_Hand.pas"/>
+        <DCCReference Include="Source\Common\AutoWriting_Pen.pas"/>
         <DCCReference Include="Source\Common\AutoWriting_Renderer.pas"/>
         <DCCReference Include="Source\UI\AutoWriting_SettingsForm.pas"/>
         <DCCReference Include="Source\Plugin\Filter\AutoWriting_Parameters.pas"/>

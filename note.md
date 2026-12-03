@@ -61,7 +61,7 @@ cmd /c 'call "C:\Program Files (x86)\Embarcadero\Studio\37.0\bin\rsvars.bat" && 
 
 - `SYNC_AutoWriting.dpr`: 4エクスポートと最低対応バージョン2011600。
 - `Source/Plugin/Filter/SYNC_AutoWriting_FilterPlugin.pas`: 自動筆記/SYNC、フラグ25、インスタンス所有のロック・描画器・RGBA入出力。
-- `Source/Plugin/Filter/AutoWriting_Parameters.pas`: 13の可視項目と非表示の詳細JSON。文字色は白を初期値とするホスト項目と設定画面で共有する。設定コールバック中だけ編集APIを借用し、変更した値だけ対象エフェクトへ反映する。
+- `Source/Plugin/Filter/AutoWriting_Parameters.pas`: 15の可視項目と非表示の詳細JSON。文字色は白、手の表示は非表示を初期値とし、ホスト項目と設定画面で共有する。設定コールバック中だけ編集APIを借用し、変更した値だけ対象エフェクトへ反映する。
 - `Source/Common/AutoWriting_Types.pas`: 設定・文字種・JSON・ホスト改行表現・Unicode単位分解。
 - `Source/Common/AutoWriting_Fonts.pas`: GDIのアウトライン対応確認、65階調マスク、フォント識別、文字キャッシュ。
 - `Source/Common/AutoWriting_Inference.pas`: 細線化・接続方向から経路を推定、画の順序/反転と経路・画間距離の計算。
@@ -71,10 +71,12 @@ cmd /c 'call "C:\Program Files (x86)\Embarcadero\Studio\37.0\bin\rsvars.bat" && 
 - `Source/Common/AutoWriting_Branches.pas`: 主線の途中につながる枝の判定、枝先を通る主線への滑らかな変形、固定点の再配置。元マスク・学習ファイルは変更しない。
 - `Source/Common/AutoWriting_Learning.pas`: マイドキュメントの学習JSON読書き、サイズ・座標検証、原子的置換と共有リビジョン。
 - `Source/Common/AutoWriting_Renderer.pas`: 共通の配置・全距離タイムライン・定速移動・ペンの持ち上げ・RGBA合成・5種筆記具と「無し」。
+- `Source/Common/AutoWriting_Hand.pas`: 筆記用の手のポーズ、左右の投影、色と奥行きの帯描画。`Source/Hand` のSYNC_Hand由来のメッシュと指の変形処理を使う。
+- `Source/Common/AutoWriting_Pen.pas`: 5種の筆記具の断面、材質、光源方向と奥行き。描画と影で断面データを共有する。
 - `Source/UI/AutoWriting_SettingsForm.pas`: コード生成VCLフォーム。独自プレビューと3ペイン筆順編集。フォームはCreateNewのためDFM不要。
 - `Source/Lib`: 参照元と同じSDK型定義と項目登録。型の順序・サイズを変更しない。
 - `Tests/AutoWriting_Tests.dpr`: 本番AUF2をロードして描画・元フォント・専用設定ダイアログを検査するEXE。
-- `Tests/AutoWriting_PenTests.pas`: 本番AUF2の筆記具・影・サイズ・角度・無し・羽ペンの描画を検査する。テスト用呼出先とレンダラーは検査中だけ借用する。
+- `Tests/AutoWriting_PenTests.pas`: 本番AUF2の筆記具・影・サイズ・角度・無し・表面の光・左右の手・奥行きの描画を検査する。テスト用呼出先とレンダラーは検査中だけ借用する。
 
 ## 開発上の注意
 
@@ -504,6 +506,36 @@ cmd /c 'call "C:\Program Files (x86)\Embarcadero\Studio\37.0\bin\rsvars.bat" && 
 - 開始・確定のショートカットをCtrl+TからF2へ変更し、中央の右クリックメニューと案内を更新した。画一覧・中央にフォーカスがある状態でのF2と、押し続けたときに二重に切り替わらないことを専用設定フォームで確認した。
 - Win64 Debug／Releaseとも警告・エラー0。Debugの処理検査1,369,084項目、ReleaseのUI込み検査1,369,775項目が成功。描画60画像、5書体838件の参照照合結果、既存学習フォルダーの12ファイルは作業前と一致。
 - 検査済みReleaseを通常フォルダーへ配置した。6,870,528バイト、SHA-256 `CEEE98A50324CD7EBA0A8CB247DA8E4525BFC4A51F8FCD3AE973EA48C4F8554B`。記録は `Win64/TraceShortcutF2` と `Win64/LatestVerification`。
+
+## ペンを持つ手と筆記具の立体描画（2026-12-04）
+
+- `D:\DelphiProg\MyApp\SYNC_Hand` のコミット `8678454f51d1bf7cfb31a08e0b49a7e98ae4634b` からメッシュ・爪・シワ・骨変形を取り込んだ。筆記用に握りを作り、AviUtl2と専用設定画面の「手の表示」で非表示・右利き・左利きを選べる。初期値は非表示。左利きはペン先を中心に手と筆記具を左右反転する。
+- 5種の筆記具に、断面の丸み、材質ごとの陰影と反射、丸い後端や羽根の凹凸を追加した。光源X/Yは表面と紙面の影に反映する。手と筆記具は同じ画素サンプルの奥行きで前後を決め、手の位置はペン先・持上げ量・サイズに追従する。
+- Delphi 37.0のWin64 Debug／Releaseは警告・エラー0。処理検査はDebug 1,369,225項目、ReleaseのUI・デモ込み検査は1,370,375項目、設定画面の配置検査は321項目成功。描画68画像は両構成で完全一致。従来デモ149フレームのうち、筆記完了後の29フレームは変更前と完全一致した。
+- 検査済みのReleaseを通常フォルダーへ配置した。7,035,392バイト、SHA-256 `64DD56BBD8E0D814293F04E305F6914999CD705CAE5ADB3A1B098CB3977AD8FB`。手の描画例とログは `Win64/LatestVerification`。配布ZIPとカタログの更新は配布準備時にまとめる。専用検査EXEで確認し、AviUtl2実機の表示確認は未実施。
+
+## 利き手の修正と手前から伸びる前腕（2026-12-04）
+
+- SYNC_Handの座標から手前が正の深度へ変換する際の向きを修正した。右手は画面の右下、左手は左下から伸びる。手は軸の握り位置に追従し、ペン角度が変わっても前腕の向きは保つ。親指と人差し指の曲げ方、5種の筆記具の握り位置を調整し、筆記先端が見えるようにした。
+- Delphi 37.0のWin64 Debug／Releaseは警告・エラー0。処理検査はDebug 1,369,272項目、ReleaseのUI・デモ込み検査は1,370,422項目成功。左右の腕を6角度で検査し、両構成の描画68画像が一致した。手を非表示にしたデモ149フレームは修正前と全画素一致した。
+- 検査済みReleaseを通常フォルダーへ配置した。7,037,440バイト、SHA-256 D46B0F908FA9803D27E9E67A861F8FDAA263B4E6847CA822D562AE2A84857387。描画例と検査ログは Win64/LatestVerification の HandOrientationRelease と HandOrientationDebug。専用検査EXEで確認し、AviUtl2実機の表示確認は未実施。
+
+## 掌を紙面へ向ける筆記姿勢（2026-12-04）
+
+- 添付の筆記姿勢に合わせ、手の甲を斜め上から見下ろす向きにした。親指と人差し指で軸を支え、中指を下へ回す。軸の奥行きにペンの傾きを反映し、腕は右利きなら右下、左利きなら左下から伸びる。
+- 手の甲のシルエット、5種の筆記先端と握りの前後、左右各6角度の前腕を本番AUF2で検査した。Win64 Debug／Releaseは警告・エラー0。処理検査はDebug 1,369,274項目、ReleaseのUI・デモ込み検査は1,370,424項目成功。描画68画像は両構成で完全一致。手を非表示にしたデモ149フレームは修正前と全画素一致した。
+- 検査済みReleaseを通常フォルダーへ配置した。7,036,416バイト、SHA-256 EF56DFB6F76127FABBB7F9CC83F18A4CBD0AFA74B3C54720DDACD5F0D9079735。描画例と検査ログは Win64/LatestVerification の PalmDownRelease と PalmDownDebug。AviUtl2実機の表示確認は未実施。
+
+## 右手の三指の握り（2026-12-04）
+
+- 初回に左利きとして出力した手の甲側の見え方を参考に、右手の握りを調整した。こぶしの少し手前まで4指を曲げ、親指を軸に向ける。親指・人差し指・中指で筆記具を持ち、薬指と小指を掌に寄せた。左右のポーズを個別に保持する。
+- ユーザー指定により設定画面の検査は省略。Win64 Debug／Releaseは警告・エラー0、描画・処理検査は各1,369,274項目成功。両構成の描画68画像、前版の左手サンプル、手を非表示にしたデモ149フレームを照合した。
+- 検査済みReleaseを通常フォルダーへ配置した。7,036,416バイト、SHA-256 2520FF0505357B020EB4436BFD998AE1B7B9FB3E849EA87C9D00EC12FD75806E。描画例と検査ログは Win64/LatestVerification の RightGripRelease と RightGripDebug。
+
+## 手の表示の仮実装とポーズの引き継ぎ（2026-12-04）
+
+- 自動筆記本体は手の表示までを仮実装とする。握りの調整は手の演出（SYNC_Hand）側で続ける。
+- 親指・人差し指・中指を伸ばし、薬指と小指を軽く曲げた右手の試作を docs/hand-pose-study.json に記録した。各骨の方向はモデル座標で指定する。手単体の確認画像は Win64/HandPoseStudy/right-hand-study.png。
 
 ## AviUtl2カタログ登録時の共通ルール
 

@@ -7,7 +7,7 @@
 
 interface
 
-uses System.Types, AutoWriting_Types, AutoWriting_Fonts;
+uses System.Types, AutoWriting_Types, AutoWriting_Fonts, AutoWriting_Hand;
 
 type
   TPlacedGlyph = record
@@ -27,6 +27,7 @@ type
     end;
   private
     FEngine: TWritingFontEngine;
+    FHand: TWritingHand;
     FKey: string;
     FRevision: Integer;
     FGlyphs: TArray<TPlacedGlyph>;
@@ -66,7 +67,7 @@ procedure SetWritingProfileFullScan(Enabled: Integer); cdecl;
 
 implementation
 
-uses System.SysUtils, System.Math, System.Generics.Collections, AviUtl2FilterTypes, AutoWriting_Learning
+uses System.SysUtils, System.Math, System.Generics.Collections, AviUtl2FilterTypes, AutoWriting_Learning, AutoWriting_Pen
   {$IFDEF AW_PROFILE}, System.Diagnostics{$ENDIF};
 
 {$IFDEF AW_PROFILE}
@@ -84,7 +85,7 @@ constructor TWritingRenderer.Create;
 begin inherited; FEngine:=TWritingFontEngine.Create; FRevision:=-1 end;
 
 destructor TWritingRenderer.Destroy;
-begin FEngine.Free; inherited end;
+begin FHand.Free; FEngine.Free; inherited end;
 
 procedure TWritingRenderer.Prepare(const S: TWritingSettings);
 var Key: string; LayoutSettings: TWritingSettings;
@@ -249,80 +250,27 @@ begin
   Dest.A:=OutA;
 end;
 
-function PenLength(Pen: TPenKind): Double;
-begin if Pen=pkQuill then Result:=124 else Result:=78 end;
-
-function PenMaxWidth(Pen: TPenKind): Double;
-begin if Pen=pkQuill then Result:=24 else Result:=5.5 end;
-
-function PenCenterAt(Pen: TPenKind; U: Double): Double;
-var T: Double;
-begin
-  Result:=0; if (Pen<>pkQuill) or (U<24) then Exit;
-  T:=EnsureRange((U-24)/100,0.0,1.0); Result:=-6*T*T-4*Sin(Pi*T);
-end;
-
-function PenWidthAt(Pen: TPenKind; U: Double): Double;
-begin
-  case Pen of
-    pkPencil: Result:=Min(4,U*0.4);
-    pkBallpoint: Result:=Min(3.5,0.6+U*0.3);
-    pkFountain: if U<14 then Result:=Min(U*0.55,(18-U)*0.55) else Result:=4.5;
-    pkBrush: if U<22 then Result:=Sin(U/28*Pi)*5.5 else Result:=2.8;
-    pkQuill: if U<24 then Result:=Min(1.4,0.15+U*0.25)
-      else Result:=0.4+16*Power(Max(0.0,Sin(Pi*EnsureRange((U-24)/100,0.0,1.0))),0.85);
-    else Result:=4;
-  end;
-end;
-
-type
-  TQuillSection = record Center,Width,Rib: Double end;
-const QUILL_SECTIONS=992; // 124pxを1/8px刻みで保持。角度や拡大率には依存しない。
-var QuillSections: array[0..QUILL_SECTIONS] of TQuillSection;
-
-procedure InitializeQuillSections;
-var I: Integer; U,T: Double;
-begin
-  for I:=0 to QUILL_SECTIONS do begin
-    U:=I/8; T:=Max(0.0,(U-24)/100);
-    QuillSections[I].Center:=PenCenterAt(pkQuill,U);
-    QuillSections[I].Width:=PenWidthAt(pkQuill,U); QuillSections[I].Rib:=-6*T*T;
-  end;
-end;
-
-// 初期化後は不変の表を補間する。画素ループ内でSin/Powerを実行しない。
-function QuillSectionAt(U: Double): TQuillSection; inline;
-var I: Integer; F: Double;
-begin
-  if U<24 then begin Result.Center:=0; Result.Width:=0.15+U*0.25;
-    if Result.Width>1.4 then Result.Width:=1.4; Result.Rib:=0; Exit end;
-  F:=U*8; if F<0 then F:=0 else if F>QUILL_SECTIONS then F:=QUILL_SECTIONS;
-  I:=Trunc(F); if I>=QUILL_SECTIONS then I:=QUILL_SECTIONS-1; F:=F-I;
-  Result.Center:=QuillSections[I].Center+(QuillSections[I+1].Center-QuillSections[I].Center)*F;
-  Result.Width:=QuillSections[I].Width+(QuillSections[I+1].Width-QuillSections[I].Width)*F;
-  Result.Rib:=QuillSections[I].Rib+(QuillSections[I+1].Rib-QuillSections[I].Rib)*F;
-end;
-
 // GroundTipは紙面上のペン先。軸の各断面の高さを光源方向へ平行投影する。
 // ペン先の接触時は影も同一点。軸の後端ほど高く、投影距離とぼかしが増える。
 // 光源XYはペン先基準、高さ200固定の方向光。画面上ではY正が下。
 procedure DrawPenShadow(var Output: TWritingPixels; W,H: Integer; const GroundTip: TPointF;
   const S: TWritingSettings; GlobalScale,Opacity,Lift: Double);
-const ShaftRise=0.55;
 var TipHeight,Height,Scale,PenSize,Angle,CS,SN,LX,LY,Blur,Padding,Fade,U,T,PX,PY,D,Alpha: Double;
-  AX,AY,AxisLength,UnitX,UnitY,SideFactor,Width,Along,Across,Len: Double;
-  Tip,Back: TPointF; X,Y,X0,X1,Y0,Y1: Integer; Section: TQuillSection;
+  AX,AY,AxisLength,UnitX,UnitY,SideFactor,Center,Width,Along,Across,Len: Double;
+  Tip,Back: TPointF; X,Y,X0,X1,Y0,Y1: Integer;
 begin
   TipHeight:=SafeNumber(S.LiftHeight,16,0,80)*Lift;
   PenSize:=SafeNumber(S.PenSize,1,0.3,3); Scale:=Max(0.02,PenSize*GlobalScale);
   Angle:=(SafeNumber(S.PenAngle,35,-180,180)-90)*Pi/180; CS:=Cos(Angle); SN:=Sin(Angle);
+  if S.Hand=whLeft then CS:=-CS;
   LX:=SafeNumber(S.LightX,-100,-400,400)/200; LY:=SafeNumber(S.LightY,-100,-400,400)/200;
   Tip:=PointF(GroundTip.X-LX*TipHeight*GlobalScale,GroundTip.Y-LY*TipHeight*GlobalScale);
-  Len:=PenLength(S.Pen); AX:=Len*Scale*(CS-ShaftRise*LX); AY:=Len*Scale*(SN+ShaftRise*(1-LY));
+  Len:=PenLength(S.Pen); AX:=Len*Scale*(CS-AW_PEN_SHAFT_RISE*LX); AY:=Len*Scale*(SN+AW_PEN_SHAFT_RISE*(1-LY));
   Back:=PointF(Tip.X+AX,Tip.Y+AY); AxisLength:=Hypot(AX,AY);
   UnitX:=1; UnitY:=0; if AxisLength>1E-6 then begin UnitX:=AX/AxisLength; UnitY:=AY/AxisLength end;
   SideFactor:=UnitX*CS+UnitY*SN;
-  Blur:=Max(0.25,(0.35+(TipHeight+Len*PenSize*ShaftRise)*0.05)*GlobalScale);
+  if S.Hand=whLeft then SideFactor:=-SideFactor;
+  Blur:=Max(0.25,(0.35+(TipHeight+Len*PenSize*AW_PEN_SHAFT_RISE)*0.05)*GlobalScale);
   Padding:=PenMaxWidth(S.Pen)*Scale+Blur*3.5;
   X0:=Max(0,Floor(Min(Tip.X,Back.X)-Padding)); X1:=Min(W-1,Ceil(Max(Tip.X,Back.X)+Padding));
   Y0:=Max(0,Floor(Min(Tip.Y,Back.Y)-Padding)); Y1:=Min(H-1,Ceil(Max(Tip.Y,Back.Y)+Padding));
@@ -332,14 +280,10 @@ begin
     PX:=X+0.5-Tip.X; PY:=Y+0.5-Tip.Y;
     Along:=PX*UnitX+PY*UnitY;
     T:=1; if AxisLength>1E-6 then T:=EnsureRange(Along/AxisLength,0.0,1.0);
-    U:=T*Len; Height:=TipHeight+U*PenSize*ShaftRise;
-    if S.Pen=pkQuill then begin Section:=QuillSectionAt(U);
-      Across:=Abs(-PX*UnitY+PY*UnitX-Section.Center*Scale*SideFactor);
-      Width:=Section.Width*Scale*Abs(SideFactor);
-    end else begin
-      Across:=Abs(-PX*UnitY+PY*UnitX-PenCenterAt(S.Pen,U)*Scale*SideFactor);
-      Width:=PenWidthAt(S.Pen,U)*Scale*Abs(SideFactor);
-    end;
+    U:=T*Len; Height:=TipHeight+U*PenSize*AW_PEN_SHAFT_RISE;
+    PenCrossSection(S.Pen,U,Center,Width);
+    Across:=Abs(-PX*UnitY+PY*UnitX-Center*Scale*SideFactor);
+    Width:=Width*Scale*Abs(SideFactor);
     if AxisLength<=1E-6 then Width:=PenMaxWidth(S.Pen)*Scale;
     if (S.Pen=pkQuill) and (Along>=0) and (Along<=AxisLength) then D:=Across-Width
     else D:=Hypot(Along-T*AxisLength,Across)-Width;
@@ -352,27 +296,56 @@ begin
 end;
 
 procedure DrawPen(var Output: TWritingPixels; W,H: Integer; const Tip: TPointF;
-  const S: TWritingSettings; GlobalScale,Opacity,Lift: Double);
-var X,Y,X0,Y0,X1,Y1,SX,SY,Hits: Integer;
-  Angle,CS,SN,Scale,Len,Radius,U,V,PX,PY,Width,Q,Rib,Padding: Double; Color,SampleColor: Cardinal;
-  RSum,GSum,BSum,RowX0,RowX1: Integer; Back: TPointF; Section: TQuillSection;
+  const S: TWritingSettings; GlobalScale,Opacity,Lift: Double; Hand: TWritingHand);
+var X,Y,X0,Y0,X1,Y1,SX,SY,Hits,BandBottom: Integer;
+  Angle,CS,SN,Scale,Len,Radius,U,V,PX,PY,Padding,Grip,GripCenter,GripWidth,PenDepth,Side,LightX,LightY: Double;
+  Color,SampleColor: Cardinal;
+  RSum,GSum,BSum,RowX0,RowX1: Integer; Back: TPointF;
   Margin,DY,LowX,HighX,A,B: Double;
+  HandBounds: TRect; Samples: PGripSamples; HandSample: TGripSample;
+  ClipPen: Boolean;
+  Light: TPenLight;
 begin
   Angle:=(SafeNumber(S.PenAngle,35,-180,180)-90)*Pi/180; CS:=Cos(Angle); SN:=Sin(Angle);
   Scale:=Max(0.02,SafeNumber(S.PenSize,1,0.3,3)*GlobalScale); Len:=PenLength(S.Pen); Radius:=Len*Scale+3;
+  LightX:=SafeNumber(S.LightX,-100,-400,400); LightY:=SafeNumber(S.LightY,-100,-400,400);
+  HandBounds:=Rect(0,0,0,0);
+  Grip:=PenGripDistance(S.Pen);
+  if Hand<>nil then
+  begin
+    PenCrossSection(S.Pen,Grip,GripCenter,GripWidth);
+    Hand.Project(W,H,Tip,CS,SN,Scale,Grip,GripCenter,GripWidth,LightX,LightY,S.Hand=whLeft);
+    HandBounds:=Hand.Bounds;
+  end;
+  Side:=1;
+  if S.Hand=whLeft then begin CS:=-CS; Side:=-1 end;
+  Light:=PenLight(LightX,LightY,CS,SN,Side);
   X0:=Max(0,Floor(Tip.X-Radius)); X1:=Min(W-1,Ceil(Tip.X+Radius));
   Y0:=Max(0,Floor(Tip.Y-Radius)); Y1:=Min(H-1,Ceil(Tip.Y+Radius));
-  if (S.Pen=pkQuill) {$IFDEF AW_PROFILE}and not ProfileFullScan{$ENDIF} then begin
+  ClipPen:=True {$IFDEF AW_PROFILE}and not ProfileFullScan{$ENDIF};
+  if ClipPen then begin
     Back:=PointF(Tip.X+Len*Scale*CS,Tip.Y+Len*Scale*SN); Padding:=PenMaxWidth(S.Pen)*Scale+1;
     X0:=Max(0,Floor(Min(Tip.X,Back.X)-Padding)); X1:=Min(W-1,Ceil(Max(Tip.X,Back.X)+Padding));
     Y0:=Max(0,Floor(Min(Tip.Y,Back.Y)-Padding)); Y1:=Min(H-1,Ceil(Max(Tip.Y,Back.Y)+Padding));
   end;
+  if not HandBounds.IsEmpty then
+  begin
+    X0:=Min(X0,HandBounds.Left); X1:=Max(X1,HandBounds.Right-1);
+    Y0:=Min(Y0,HandBounds.Top); Y1:=Max(Y1,HandBounds.Bottom-1);
+    ClipPen:=False;
+  end;
   Margin:=0.25*(Abs(CS)+Abs(SN));
+  BandBottom:=Y0;
   for Y:=Y0 to Y1 do
   begin
+    if (Hand<>nil) and (Y=BandBottom) then
+    begin
+      BandBottom:=Min(Y1+1,Y+AW_HAND_BAND_ROWS);
+      Hand.RasterBand(Y,BandBottom);
+    end;
     RowX0:=X0; RowX1:=X1;
-    // 4サンプルのいずれも届かない、回転した羽の外接矩形の外側は走査しない。
-    if (S.Pen=pkQuill) {$IFDEF AW_PROFILE}and not ProfileFullScan{$ENDIF} then begin
+    // 4サンプルのいずれも届かない、筆記具の外接矩形の外側は走査しない。
+    if ClipPen then begin
       DY:=Y+0.5-Tip.Y; LowX:=X0+0.5-Tip.X; HighX:=X1+0.5-Tip.X;
       if Abs(CS)>1E-9 then begin
         A:=(-Margin-DY*SN)/CS; B:=(Len*Scale+Margin-DY*SN)/CS;
@@ -389,48 +362,21 @@ begin
     for X:=RowX0 to RowX1 do
   begin
     Hits:=0; RSum:=0; GSum:=0; BSum:=0;
+    Samples:=nil;
+    if Hand<>nil then Samples:=Hand.SamplesAt(X,Y);
     for SY:=0 to 1 do for SX:=0 to 1 do
     begin
       PX:=X+0.25+SX*0.5-Tip.X; PY:=Y+0.25+SY*0.5-Tip.Y;
       U:=(PX*CS+PY*SN)/Scale; V:=(-PX*SN+PY*CS)/Scale;
-      if (U<0) or (U>Len) then Continue;
-      if S.Pen=pkQuill then begin Section:=QuillSectionAt(U); Width:=Section.Width; Q:=V-Section.Center end
-      else begin Width:=PenWidthAt(S.Pen,U); Q:=V-PenCenterAt(S.Pen,U) end;
-      if Abs(Q)>Width then Continue;
-      SampleColor:=$2C3554;
-      case S.Pen of
-        pkPencil: begin
-          SampleColor:=$E9B949;
-          if U<11 then SampleColor:=$CFAB7A; if U<3 then SampleColor:=$303034;
-          if U>70 then SampleColor:=$CB777D;
-        end;
-        pkBallpoint: begin
-          SampleColor:=$34679C;
-          if U<8 then SampleColor:=$A6AFBC; if U<2 then SampleColor:=$202028;
-          if (U>22) and (V< -1.5) then SampleColor:=$82A8CE;
-        end;
-        pkFountain: begin
-          if U<14 then SampleColor:=$D5AE57 else SampleColor:=$333047;
-          if U<2 then SampleColor:=$202028;
-          if (U>18) and (U<21) then SampleColor:=$CDB477;
-        end;
-        pkBrush: begin
-          if U<22 then SampleColor:=$252026 else SampleColor:=$96683D;
-        end;
-        pkQuill: begin
-          if U<24 then begin
-            SampleColor:=$C8B38B; if Abs(V)>0.9 then SampleColor:=$9E8358;
-            if U<3 then SampleColor:=$514136;
-          end else begin
-            Rib:=V-Section.Rib;
-            SampleColor:=$F5EEDB; if Rib<0 then SampleColor:=$FCF8EB;
-            if Abs(Frac((U-Abs(Rib)*1.1)/6)-0.5)<0.08 then SampleColor:=$D6C9AA;
-            if Abs(Q)>Width-0.65 then SampleColor:=$AE9E7D;
-            if Abs(Rib)<0.65 then SampleColor:=$B59A6C;
-            if (U>36) and (Abs(Q)>Width*0.72) and (Frac((U-Abs(Rib)*0.8)/13)<0.09) then Continue;
-          end;
-        end;
+      SampleColor:=SamplePen(S.Pen,U,V*Side,Len,Light,PenDepth);
+      if Samples<>nil then
+      begin
+        HandSample:=Samples^[SY*2+SX];
+        // 軸の根元側ほど紙から高くなり、手前を通る。影と同じ傾きを使う。
+        if (HandSample.Color<>0) and ((SampleColor=0) or (HandSample.Depth>PenDepth+(U-Grip)*AW_PEN_SHAFT_RISE)) then
+          SampleColor:=HandSample.Color;
       end;
+      if SampleColor=0 then Continue;
       Inc(Hits); Inc(RSum,(SampleColor shr 16) and 255);
       Inc(GSum,(SampleColor shr 8) and 255); Inc(BSum,SampleColor and 255);
     end;
@@ -497,11 +443,14 @@ begin
     {$IFDEF AW_PROFILE}Inc(RenderProfile.ShadowTicks,TStopwatch.GetTimeStamp-Stamp);{$ENDIF}
     Pen.Y:=Pen.Y-SafeNumber(S.LiftHeight,16,0,80)*Lift*GlobalScale;
     {$IFDEF AW_PROFILE}Stamp:=TStopwatch.GetTimeStamp;{$ENDIF}
-    DrawPen(Output,Width,Height,Pen,S,GlobalScale,Opacity,Lift);
+    if S.Hand=whHidden then DrawPen(Output,Width,Height,Pen,S,GlobalScale,Opacity,Lift,nil)
+    else
+    begin
+      if FHand=nil then FHand:=TWritingHand.Create;
+      DrawPen(Output,Width,Height,Pen,S,GlobalScale,Opacity,Lift,FHand);
+    end;
     {$IFDEF AW_PROFILE}Inc(RenderProfile.PenTicks,TStopwatch.GetTimeStamp-Stamp);{$ENDIF}
   end;
 end;
 
-initialization
-  InitializeQuillSections;
 end.

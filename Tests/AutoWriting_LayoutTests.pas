@@ -15,7 +15,7 @@ uses System.SysUtils, System.Types, Winapi.Messages;
 type
   PControls = ^TControls;
   TControls = record
-    FontBox,Scroll,Size,PenSize,Speed,MoveSpeed,Angle,Lift,LightX,LightY,Bold,Italic,PenBox,Colour: HWND;
+    FontBox,Scroll,Size,PenSize,Speed,MoveSpeed,Angle,Lift,LightX,LightY,Bold,Italic,PenBox,HandBox,Colour: HWND;
     CheckCount: Integer;
   end;
 
@@ -28,6 +28,7 @@ begin
     if string(ClassName)='TScrollBox' then C.Scroll:=Wnd;
     if (string(ClassName)='TComboBox') and (SendMessage(Wnd,CB_GETCOUNT,0,0)>6) then C.FontBox:=Wnd;
     if (string(ClassName)='TComboBox') and (SendMessage(Wnd,CB_GETCOUNT,0,0)=6) then C.PenBox:=Wnd;
+    if (string(ClassName)='TComboBox') and (SendMessage(Wnd,CB_GETCOUNT,0,0)=3) then C.HandBox:=Wnd;
     if (string(ClassName)='TButton') and (string(Text)='文字色を選択') then C.Colour:=Wnd;
     if string(ClassName)='TNumberBox' then C.PenSize:=Wnd;
     if string(ClassName)='TSpinEdit' then
@@ -58,14 +59,17 @@ begin
   FillChar(C,SizeOf(C),0); EnumChildWindows(Form,@FindControl,LPARAM(@C));
   Check((C.FontBox<>0) and (C.Scroll<>0) and (C.Size<>0),'Font combo and settings scroll found');
   Check(C.CheckCount=2,'Only bold and italic checkboxes remain');
-  Check((C.PenBox<>0) and (C.Colour<>0),'Pen selector and ink colour found');
+  Check((C.PenBox<>0) and (C.HandBox<>0) and (C.Colour<>0),'Pen, hand and ink colour controls found');
   Check((C.Speed<>0) and (C.MoveSpeed<>0),'Both speed controls are visible');
   GetWindowRect(C.Speed,A); GetWindowRect(C.MoveSpeed,B);
   Check((A.Left=B.Left) and (A.Bottom<=B.Top),'Movement speed has its own row below writing speed');
   GetWindowRect(C.PenBox,A);
   Check(B.Bottom<=A.Top,'Movement speed does not overlap the pen selector');
-  GetWindowRect(C.PenBox,A); GetWindowRect(C.Colour,B);
-  Check((B.Top>=A.Bottom) and (B.Top-A.Bottom<A.Height),'Colour control moved directly below the pen selector');
+  GetWindowRect(C.HandBox,B);
+  Check((A.Left=B.Left) and (A.Right=B.Right) and (B.Top>=A.Bottom) and (B.Top-A.Bottom<A.Height),
+    'Hand selector has an aligned row directly below the pen selector');
+  A:=B; GetWindowRect(C.Colour,B);
+  Check((B.Top>=A.Bottom) and (B.Top-A.Bottom<A.Height),'Colour control sits directly below the hand selector');
   Check((GetWindowLong(C.FontBox,GWL_STYLE) and $3)=CBS_DROPDOWNLIST,'Font selector is a list combo');
   Index:=SendMessage(C.FontBox,CB_FINDSTRINGEXACT,WPARAM(-1),LPARAM(PChar('ＭＳ ゴシック')));
   Check(Index>=0,'Font combo offers MS Gothic'); SendMessage(C.FontBox,CB_SETCURSEL,Index,0);

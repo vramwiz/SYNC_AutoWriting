@@ -72,7 +72,7 @@ type
     FFontChoice: TComboBox;
     FSettingsScroll: TScrollBox;
     FWheelRemainder: Integer;
-    FPen,FDirection: TComboBox;
+    FPen,FHand,FDirection: TComboBox;
     FBold,FItalic: TCheckBox;
     FSize,FSpeed,FMoveSpeed,FLetter,FLine,FAngle,FLift,FLightX,FLightY: TSpinEdit;
     FPenSize: TNumberBox;
@@ -508,7 +508,7 @@ end;
 
 constructor TWritingSettingsForm.CreateForSettings(const S: TWritingSettings);
 var Bottom,LeftPanel,RightPanel,HelpPanel: TPanel; Scroll: TScrollBox;
-  L: TLabel; B: TButton; K: TCharacterKind; P: TPenKind; Y: Integer;
+  L: TLabel; B: TButton; K: TCharacterKind; P: TPenKind; Hand: TWritingHandMode; Y: Integer;
   procedure ApplyPalette(Control: TControl);
   var I: Integer;
   begin
@@ -591,21 +591,26 @@ begin
   FPen:=TComboBox.Create(Self); FPen.Parent:=Scroll; FPen.SetBounds(142,306,174,27); FPen.Style:=csDropDownList; FPen.Sorted:=False;
   for P in AW_PEN_ORDER do FPen.Items.Add(string(AW_PEN_NAMES[P]));
   FPen.ItemIndex:=PenChoiceIndex(FSettings.Pen); FPen.OnChange:=Changed;
-  FColorButton:=AddButton(Scroll,'文字色を選択',12,339,304,PickColor);
-  L:=TLabel.Create(Self); L.Parent:=Scroll; L.SetBounds(12,383,130,22); L.Caption:='文字の向き';
-  FDirection:=TComboBox.Create(Self); FDirection.Parent:=Scroll; FDirection.SetBounds(142,378,174,27);
+  L:=TLabel.Create(Self); L.Parent:=Scroll; L.SetBounds(12,343,130,22); L.Caption:='手の表示';
+  FHand:=TComboBox.Create(Self); FHand.Parent:=Scroll; FHand.SetBounds(142,340,174,27);
+  FHand.Name:='WritingHandMode'; FHand.Style:=csDropDownList;
+  for Hand:=Low(TWritingHandMode) to High(TWritingHandMode) do FHand.Items.Add(string(AW_HAND_NAMES[Hand]));
+  FHand.ItemIndex:=Ord(S.Hand); FHand.OnChange:=Changed;
+  FColorButton:=AddButton(Scroll,'文字色を選択',12,373,304,PickColor);
+  L:=TLabel.Create(Self); L.Parent:=Scroll; L.SetBounds(12,417,130,22); L.Caption:='文字の向き';
+  FDirection:=TComboBox.Create(Self); FDirection.Parent:=Scroll; FDirection.SetBounds(142,412,174,27);
   FDirection.Style:=csDropDownList; FDirection.Items.AddStrings(['横書き','縦書き']); FDirection.ItemIndex:=Ord(S.Vertical); FDirection.OnChange:=Changed;
-  FLetter:=PairSpin('字間（%）',12,417,Round(S.LetterGap*100),-50,300);
-  FLine:=PairSpin('行間（%）',174,417,Round(S.LineGap*100),0,400);
-  L:=TLabel.Create(Self); L.Parent:=Scroll; L.SetBounds(12,459,300,22); L.Caption:='文字種別のサイズ比率';
-  Y:=489;
+  FLetter:=PairSpin('字間（%）',12,451,Round(S.LetterGap*100),-50,300);
+  FLine:=PairSpin('行間（%）',174,451,Round(S.LineGap*100),0,400);
+  L:=TLabel.Create(Self); L.Parent:=Scroll; L.SetBounds(12,493,300,22); L.Caption:='文字種別のサイズ比率';
+  Y:=523;
   for K:=Low(K) to High(K) do
   begin
     FRatios[K]:=PairSpin(KIND_NAMES[K]+'%',12+(Ord(K) mod 2)*162,Y+(Ord(K) div 2)*34,Round(S.Ratios[K]*100),30,200);
   end;
   Inc(Y,114);
   FAngle:=PairSpin('角度（°）',12,Y,Round(S.PenAngle),-180,180);
-  FAngle.ShowHint:=True; FAngle.Hint:='正の値で右、負の値で左へ傾きます。AviUtl2側の「ペン角度」と共通です。';
+  FAngle.ShowHint:=True; FAngle.Hint:='正の値で右へ傾きます。左利きでは手と筆記具の向きが左右反転します。';
   FLift:=PairSpin('持上げ高さ',174,Y,Round(S.LiftHeight),0,80);
   FLightX:=PairSpin('光源X',12,Y+34,Round(S.LightX),-400,400);
   FLightY:=PairSpin('光源Y',174,Y+34,Round(S.LightY),-400,400);
@@ -669,7 +674,7 @@ var P: TPoint; Lines: UINT; Step,Delta: Integer;
 begin
   if (Message.Result=0) and (FPages.ActivePage=FPreviewPage) and
     (FSettingsScroll.VertScrollBar.Range>FSettingsScroll.ClientHeight) and
-    not FFontChoice.DroppedDown and not FPen.DroppedDown and not FDirection.DroppedDown and
+    not FFontChoice.DroppedDown and not FPen.DroppedDown and not FHand.DroppedDown and not FDirection.DroppedDown and
     ((LoWord(Message.WParam) and MK_CONTROL)=0) then
   begin
     P:=Point(SmallInt(LoWord(Message.LParam)),SmallInt(HiWord(Message.LParam)));
@@ -705,6 +710,7 @@ begin
   if FSpeedChanged then FSettings.Speed:=FSpeed.Value;
   if FMoveSpeedChanged then FSettings.MoveSpeed:=FMoveSpeed.Value;
   FSettings.Pen:=AW_PEN_ORDER[EnsureRange(FPen.ItemIndex,Low(AW_PEN_ORDER),High(AW_PEN_ORDER))];
+  FSettings.Hand:=TWritingHandMode(EnsureRange(FHand.ItemIndex,Ord(Low(TWritingHandMode)),Ord(High(TWritingHandMode))));
   FSettings.Vertical:=FDirection.ItemIndex=1; FSettings.ShowPen:=True;
   FSettings.LetterGap:=FLetter.Value/100; FSettings.LineGap:=FLine.Value/100;
   for K:=Low(K) to High(K) do FSettings.Ratios[K]:=FRatios[K].Value/100;
