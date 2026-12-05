@@ -1,12 +1,16 @@
 # 自動筆記 — SYNC_AutoWriting
 
-AviUtl2用のDelphiプラグインです。入力した文章を、ペンが文字を書くように少しずつ表示します。バージョン **v1.0.1**。[配布ZIPをダウンロード](https://github.com/vramwiz/SYNC_AutoWriting/releases/download/v1.0.1/SYNC_AutoWriting.zip)
+AviUtl2用のDelphiプラグインです。入力した文章を、ペンが文字を書くように少しずつ表示します。バージョン **v1.0.2**。[配布ZIPをダウンロード](https://github.com/vramwiz/SYNC_AutoWriting/releases/download/v1.0.2/SYNC_AutoWriting.zip)
 
 ![本番AUF2による筆記サンプル](Sample/auto_writing.gif)
 
 説明書用サンプルは白背景・黒文字です。本体の初期文字色は白です。
 
 [設定プレビュー](Sample/settings_preview.png) / [書き順編集](Sample/stroke_editor.png) / [時間別の描画](Sample/timeline.png) / [転写方式の比較](Sample/transfer_comparison.png)
+
+## v1.0.2の変更点
+
+- 書き順を指定していない漢字の自動推定を改善しました。「十」のように線が交差する箇所では、交差の向こう側へ同じ方向に続く線を一画としてつなぎます。「井」や「木」などで、ペンが交差から別の画へ曲がる場合を減らしました。
 
 ## v1.0.1の変更点
 

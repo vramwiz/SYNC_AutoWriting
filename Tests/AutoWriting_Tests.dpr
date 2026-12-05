@@ -279,7 +279,7 @@ end;
 
 procedure TestStrokeEditing;
 var G,Reloaded,Other: TWritingGlyph; State,Edited: TGlyphEditState; Hit: TStrokeHit;
-  I,AStart,BStart,JoinedIndex,J,K,SplitIndex: Integer; Engine: TWritingFontEngine;
+  I,AStart,BStart,JoinedIndex,K,SplitIndex: Integer; Engine: TWritingFontEngine;
   S: TWritingSettings; Mask: TBytes; ID,Folder,FileName,Warning: string;
   StartPoint,EndPoint,Junction: TPointF; LengthBefore: Double;
 begin
@@ -321,25 +321,25 @@ begin
     Check(CompareMem(@Mask[0],@G.Mask[0],Length(Mask)),'Editing changed the original font mask');
   finally G.Free end;
 
-  // 報告された「自」で、上の短い画を接続箇所から切り離せることを実字形で確認する。
+  // 「自」の上の短い画が分離され、同じ接続点で外枠も分割できることを確認する。
   Engine:=TWritingFontEngine.Create; Other:=TWritingGlyph.Create; Reloaded:=TWritingGlyph.Create;
   ID:=THashSHA2.GetHashString('Stroke editing verification '+TGUID.NewGuid.ToString);
   Folder:=TPath.Combine(TPath.Combine(LearningDirectory,'Fonts'),ID); FileName:=TPath.Combine(Folder,'81EA.json');
   try
     S:=DefaultWritingSettings; Engine.Configure(S); G:=Engine.Glyph('自'); InferGlyphStrokes(G); G.Learned:=False;
-    State:=CaptureGlyphState(G); LengthBefore:=G.Strokes[0].Length;
+    State:=CaptureGlyphState(G);
+    Check(G.Strokes[0].Length<G.Height*0.35,'The upper stroke of 自 must be separate from the frame');
+    Junction:=G.Strokes[0].Points[High(G.Strokes[0].Points)];
     SetLength(Other.Strokes,Length(G.Strokes)-1);
     for I:=1 to High(G.Strokes) do Other.Strokes[I-1]:=G.Strokes[I];
-    SplitIndex:=-1; Junction:=PointF(0,0);
-    for J:=1 to High(G.Strokes[0].Points)-1 do
-    begin
-      Hit:=HitStroke(Other,G.Strokes[0].Points[J],0.25,-1);
-      if Hit.Stroke>=0 then begin SplitIndex:=J; Junction:=G.Strokes[0].Points[J]; Break end;
-    end;
-    Check(SplitIndex>0,'Actual 自 has no testable shared junction');
-    Hit:=HitStroke(G,Junction,0.5,0); Check(Hit.Stroke=0,'Selected first stroke must win at an intersection');
-    Check(SplitStrokeAt(G,Hit),'Cannot separate first stroke of 自');
-    Check(G.Strokes[0].Length<LengthBefore*0.5,'First stroke of 自 is still joined to the frame');
+    Hit:=HitStroke(Other,Junction,0.25,-1);
+    Check(Hit.Stroke>=0,'Actual 自 has no testable shared junction');
+    SplitIndex:=Hit.Stroke+1; LengthBefore:=G.Strokes[SplitIndex].Length;
+    Hit:=HitStroke(G,Junction,0.5,SplitIndex);
+    Check(Hit.Stroke=SplitIndex,'Selected frame stroke must win at an intersection');
+    Check(SplitStrokeAt(G,Hit),'Cannot split the frame of 自');
+    Check(Abs(G.Strokes[SplitIndex].Length+G.Strokes[SplitIndex+1].Length-LengthBefore)<1E-5,
+      'Splitting the frame must preserve its path length');
     Check(Length(G.Strokes)=Length(State.Strokes)+1,'自 split did not add a separate stroke');
     G.FontID:=ID; SaveGlyphLearning(G); Edited:=CaptureGlyphState(G);
     Reloaded.FontID:=ID; Reloaded.Character:='自'; Reloaded.Width:=G.Width; Reloaded.Height:=G.Height; Reloaded.Mask:=Copy(G.Mask);

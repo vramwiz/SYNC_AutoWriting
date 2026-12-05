@@ -1084,6 +1084,84 @@ begin
   end;
 end;
 
+procedure TestKanjiCrossings(const Context: TPenTestContext);
+const
+  FontNames: array[0..2] of string = ('游明朝','ＭＳ ゴシック','メイリオ');
+var Engine: TWritingFontEngine; Settings: TWritingSettings; Glyph: TWritingGlyph;
+  FontName: string; I: Integer;
+
+  procedure CheckSpans(ExpectedCount,Across,Down: Integer; const Name: string);
+  var Stroke: TStroke; Start,Finish,P: TPointF; Bounds: TRectF; HSpan,VSpan: Integer;
+  begin
+    HSpan:=0; VSpan:=0;
+    for Stroke in Glyph.Strokes do
+    begin
+      Start:=Stroke.Points[0]; Finish:=Stroke.Points[High(Stroke.Points)];
+      Bounds:=TRectF.Create(Start,Start);
+      for P in Stroke.Points do
+      begin
+        Bounds.Left:=Min(Bounds.Left,P.X); Bounds.Right:=Max(Bounds.Right,P.X);
+        Bounds.Top:=Min(Bounds.Top,P.Y); Bounds.Bottom:=Max(Bounds.Bottom,P.Y);
+      end;
+      if (Finish.X-Start.X>Glyph.Width*0.65) and (Bounds.Height<Glyph.Height*0.15) then Inc(HSpan);
+      if (Finish.Y-Start.Y>Glyph.Height*0.65) and (Bounds.Width<Glyph.Width*0.35) then Inc(VSpan);
+    end;
+    Context.Check(Length(Glyph.Strokes)=ExpectedCount,Name+': inferred stroke count');
+    Context.Check((HSpan=Across) and (VSpan=Down),Name+': crossing must retain the through strokes');
+  end;
+
+  procedure CheckFontGlyph(const Character: string; Count,Across,Down: Integer);
+  begin
+    Glyph:=CloneShape(Engine.Glyph(Character));
+    try
+      Context.Check(not Glyph.Missing,FontName+' '+Character+': glyph is available');
+      InferGlyphStrokes(Glyph,False);
+      CheckSpans(Count,Across,Down,FontName+' '+Character);
+    finally Glyph.Free end;
+  end;
+
+begin
+  Glyph:=TWritingGlyph.Create;
+  try
+    // 交差が斜め1辺の両端に分かれ、二画がその1辺を共有する中心線。
+    Glyph.Character:='十'; Glyph.Width:=41; Glyph.Height:=41;
+    SetLength(Glyph.Mask,41*41);
+    for I:=3 to 20 do
+    begin
+      Glyph.Mask[20*41+I]:=255; Glyph.Mask[I*41+20]:=255;
+    end;
+    for I:=21 to 37 do
+    begin
+      Glyph.Mask[21*41+I]:=255; Glyph.Mask[I*41+21]:=255;
+    end;
+    InferGlyphStrokes(Glyph,False);
+    CheckSpans(2,1,1,'Offset cross');
+
+    // 分岐がない角では曲がって一画を続ける。
+    FillChar(Glyph.Mask[0],Length(Glyph.Mask),0); Glyph.Character:='乙';
+    for I:=5 to 35 do
+    begin
+      Glyph.Mask[5*41+I]:=255; Glyph.Mask[I*41+35]:=255;
+    end;
+    InferGlyphStrokes(Glyph,False);
+    Context.Check((Length(Glyph.Strokes)=1) and (Glyph.Strokes[0].Length>58),
+      'A two-arm corner must stay in one stroke');
+  finally Glyph.Free end;
+
+  Engine:=TWritingFontEngine.Create;
+  try
+    Settings:=DefaultWritingSettings;
+    for FontName in FontNames do
+    begin
+      Settings.FontName:=FontName; Engine.Configure(Settings);
+      CheckFontGlyph('十',2,1,1); CheckFontGlyph('井',4,2,2); CheckFontGlyph('土',3,2,1);
+    end;
+    FontName:='ＭＳ ゴシック'; Settings.FontName:=FontName; Engine.Configure(Settings);
+    CheckFontGlyph('木',4,1,1);
+  finally Engine.Free end;
+  Writeln('PASS reference-free kanji crossings, shared junction and genuine corner');
+end;
+
 procedure TestStrokeReferences(const Context: TPenTestContext; const OutputDirectory: string);
 var Engine: TWritingFontEngine; S: TWritingSettings; G,B,C,Loaded: TWritingGlyph;
   Reference: TStrokeReference; Variant: TReferenceVariant; Info: TReferenceFitInfo; Rows: TJSONArray; Row,Summary: TJSONObject;
@@ -1093,6 +1171,7 @@ var Engine: TWritingFontEngine; S: TWritingSettings; G,B,C,Loaded: TWritingGlyph
   procedure Check(OK: Boolean; const MessageText: string);
   begin Context.Check(OK,'Reference: '+MessageText) end;
 begin
+  TestKanjiCrossings(Context);
   TestFontListAndWheel(Context); TestReferenceOrderFallback(Context); TestPreviewContrast(Context); Check(StrokeReferenceCount=238,'238 character coverage');
   for I:=0 to StrokeReferenceCount-1 do
   begin

@@ -1,5 +1,7 @@
 # SYNC_AutoWriting のZIP配布
 
+現在の配布版は **v1.0.2** です。[配布ZIPをダウンロード](https://github.com/vramwiz/SYNC_AutoWriting/releases/download/v1.0.2/SYNC_AutoWriting.zip)
+
 `make_release_zip.bat`を実行すると、ビルド済みの`SYNC_AutoWriting.auf2`を`SYNC_AutoWriting.zip`へ梱包し、`SYNC_AutoWriting.catalog.json`の末尾バージョンへ実物のXXH3-128を設定します。
 
 ## 作成前の準備
