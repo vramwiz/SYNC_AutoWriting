@@ -20,10 +20,10 @@ type
 var
   Module: HMODULE; Table: PFILTER_PLUGIN_TABLE; GetTable: TGetTable; Reset: TReset; Read: TRead; FullScan: TFullScan;
   Video: TFILTER_PROC_VIDEO; Obj: TOBJECT_INFO; Scene: TSCENE_INFO; Session: Pointer;
-  TextItem: PFILTER_ITEM_TEXT; DetailsItem: PFILTER_ITEM_STRING; PenItem: PFILTER_ITEM_SELECT;
+  TextItem: PFILTER_ITEM_TEXT; DetailsItem: PFILTER_ITEM_STRING; PenItem,HandItem: PFILTER_ITEM_SELECT;
   InkColorItem: PFILTER_ITEM_COLOR;
-  SizeTrack,AngleTrack,LightXTrack,LightYTrack: PFILTER_ITEM_TRACK;
-  TextBacking,DetailsBacking: string; OutputCalls: Integer;
+  SizeTrack,PixelSizeTrack,ScaleTrack,AngleTrack,LightXTrack,LightYTrack: PFILTER_ITEM_TRACK;
+  TextBacking,DetailsBacking,CaseFilter: string; OutputCalls: Integer;
   Capture: Boolean; Captured: TWritingPixels;
 
 procedure SetImage(Buffer: PPIXEL_RGBA; W,H: Integer); cdecl;
@@ -44,16 +44,22 @@ begin
     Inc(Choice);
   end;
   if not Found then raise Exception.Create('Pen choice unavailable');
-  SizeTrack^.Value:=S.PenSize*100; AngleTrack^.Value:=S.PenAngle;
+  SizeTrack^.Value:=S.LegacyPenSize*100; AngleTrack^.Value:=S.PenAngle;
+  if PixelSizeTrack<>nil then PixelSizeTrack^.Value:=S.PenSizePx;
+  ScaleTrack^.Value:=S.Scale;
+  if HandItem<>nil then HandItem^.Value:=Ord(S.Hand);
   LightXTrack^.Value:=S.LightX; LightYTrack^.Value:=S.LightY;
 end;
 
-procedure RunCase(const Name: string; Kind: TPenKind; Size: Double; Animated: Boolean; Cases: TJSONArray);
+procedure RunCase(const Name: string; Kind: TPenKind; Size: Double; Animated: Boolean; Cases: TJSONArray;
+  PixelSize: Double=0; Scale: Double=100; Hand: TWritingHandMode=whHidden);
 const Count=48;
 var S: TWritingSettings; I: Integer; Tick: Int64; Times,Sorted: TArray<Double>;
   Total,Factor: Double; Profile: TProfile; J: TJSONObject;
 begin
-  S:=DefaultWritingSettings; S.Text:='自動筆記'+sLineBreak+'羽ペンの描画速度を計測します。'; S.Pen:=Kind; S.PenSize:=Size;
+  if (CaseFilter<>'') and (CaseFilter<>Name) then Exit;
+  S:=DefaultWritingSettings; S.Text:='自動筆記'+sLineBreak+'羽ペンの描画速度を計測します。'; S.Pen:=Kind; S.LegacyPenSize:=Size;
+  S.PenSizePx:=PixelSize; S.Scale:=Scale; S.Hand:=Hand;
   Configure(S); for I:=0 to 3 do begin Obj.Time:=I/30; if Table^.Func_Proc_Video(@Video)<>1 then raise Exception.Create('Warm-up failed') end;
   if Assigned(Reset) then Reset; SetLength(Times,Count); Total:=0;
   for I:=0 to Count-1 do begin
@@ -87,14 +93,17 @@ begin
     if Name='表示文字列' then TextItem:=PFILTER_ITEM_TEXT(P^);
     if (Name='詳細設定') and (Kind='string') then DetailsItem:=PFILTER_ITEM_STRING(P^);
     if Name='ペン種類' then PenItem:=PFILTER_ITEM_SELECT(P^);
+    if Name='手の表示' then HandItem:=PFILTER_ITEM_SELECT(P^);
     if Name='文字色' then InkColorItem:=PFILTER_ITEM_COLOR(P^);
-    if Name='ペンサイズ' then SizeTrack:=PFILTER_ITEM_TRACK(P^);
+    if (Name='ペンサイズ') and (Kind='track') then SizeTrack:=PFILTER_ITEM_TRACK(P^);
+    if Name='ペンサイズ (px)' then PixelSizeTrack:=PFILTER_ITEM_TRACK(P^);
+    if Name='拡大率' then ScaleTrack:=PFILTER_ITEM_TRACK(P^);
     if Name='ペン角度' then AngleTrack:=PFILTER_ITEM_TRACK(P^);
     if Name='光源X' then LightXTrack:=PFILTER_ITEM_TRACK(P^);
     if Name='光源Y' then LightYTrack:=PFILTER_ITEM_TRACK(P^);
     Inc(P);
   end;
-  if (TextItem=nil) or (DetailsItem=nil) or (PenItem=nil) or (SizeTrack=nil) or (AngleTrack=nil) or
+  if (TextItem=nil) or (DetailsItem=nil) or (PenItem=nil) or (SizeTrack=nil) or (ScaleTrack=nil) or (AngleTrack=nil) or
     (LightXTrack=nil) or (LightYTrack=nil) or (InkColorItem=nil) then raise Exception.Create('Missing production parameters');
 end;
 
@@ -108,7 +117,7 @@ begin
   try
     S:=DefaultWritingSettings; S.Text:='自動筆記'; S.Pen:=pkQuill; Obj.Time:=1;
     for Angle in Angles do for Size in Sizes do begin
-      S.PenAngle:=Angle; S.PenSize:=Size; Configure(S); FullScan(1);
+      S.PenAngle:=Angle; S.LegacyPenSize:=Size; Configure(S); FullScan(1);
       if Table^.Func_Proc_Video(@Video)<>1 then raise Exception.Create('Reference render failed'); Reference:=Copy(Captured);
       FullScan(0); if Table^.Func_Proc_Video(@Video)<>1 then raise Exception.Create('Optimized render failed');
       if not CompareMem(@Reference[0],@Captured[0],Length(Reference)*4) then
@@ -124,7 +133,8 @@ var J: TJSONObject; Cases,Choices: TJSONArray; Choice: ^TFILTER_ITEM_SELECT_ITEM
 begin
   Module:=0; Session:=nil; J:=nil;
   try
-    if ParamCount<2 then raise Exception.Create('Usage: AutoWriting_Benchmark.exe plugin.auf2 output.json');
+    if ParamCount<2 then raise Exception.Create('Usage: AutoWriting_Benchmark.exe plugin.auf2 output.json [case filter]');
+    if ParamCount>=3 then CaseFilter:=ParamStr(3);
     Module:=LoadLibrary(PChar(ExpandFileName(ParamStr(1)))); if Module=0 then RaiseLastOSError;
     @GetTable:=GetProcAddress(Module,'GetFilterPluginTable'); if not Assigned(GetTable) then raise Exception.Create('Missing table');
     @Reset:=GetProcAddress(Module,'ResetWritingRenderProfile'); @Read:=GetProcAddress(Module,'ReadWritingRenderProfile');
@@ -138,10 +148,16 @@ begin
     Choices:=TJSONArray.Create; J.AddPair('choices',Choices); Choice:=Pointer(PenItem^.List);
     while Choice^.Name<>nil do begin Item:=TJSONObject.Create; Item.AddPair('name',string(Choice^.Name));
       Item.AddPair('value',TJSONNumber.Create(Choice^.Value)); Choices.Add(Item); Inc(Choice) end;
-    VerifyQuillBounds(J);
+    if CaseFilter='' then VerifyQuillBounds(J);
     RunCase('none_100',pkNone,1,False,Cases); RunCase('fountain_100',pkFountain,1,False,Cases);
     RunCase('quill_100',pkQuill,1,False,Cases); RunCase('quill_300',pkQuill,3,False,Cases);
     RunCase('quill_animated',pkQuill,1,True,Cases);
+    if PixelSizeTrack<>nil then
+    begin
+      RunCase('fountain_840px_scale182',pkFountain,0,False,Cases,840.75,182);
+      RunCase('quill_840px_scale182',pkQuill,0,False,Cases,840.75,182);
+      if HandItem<>nil then RunCase('fountain_840px_scale182_with_hand',pkFountain,0,False,Cases,840.75,182,whRight);
+    end;
     ForceDirectories(ExtractFileDir(ExpandFileName(ParamStr(2)))); TFile.WriteAllText(ParamStr(2),J.ToJSON,TEncoding.UTF8);
   except on E: Exception do begin Writeln('FAIL: ',E.Message); ExitCode:=1 end end;
   J.Free; if Session<>nil then Table^.Func_Destroy(81,Session); if Module<>0 then FreeLibrary(Module);

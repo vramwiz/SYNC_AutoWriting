@@ -28,6 +28,7 @@ type
   private
     FEngine: TWritingFontEngine;
     FHand: TWritingHand;
+    FPenLayer: TWritingPixels;
     FKey: string;
     FRevision: Integer;
     FGlyphs: TArray<TPlacedGlyph>;
@@ -70,6 +71,13 @@ implementation
 uses System.SysUtils, System.Math, System.Generics.Collections, AviUtl2FilterTypes, AutoWriting_Learning, AutoWriting_Pen
   {$IFDEF AW_PROFILE}, System.Diagnostics{$ENDIF};
 
+const
+  ShadowStepsPerUnit = 64;
+  ShadowResponseSize = 80*ShadowStepsPerUnit;
+
+var
+  ShadowResponse: array[0..ShadowResponseSize] of Double;
+
 {$IFDEF AW_PROFILE}
 threadvar RenderProfile: TWritingRenderProfile;
   ProfileFullScan: Boolean;
@@ -92,7 +100,8 @@ var Key: string; LayoutSettings: TWritingSettings;
 begin
   // 速度は経路距離から時刻を求める段階で使い、組版キー（詳細JSON）へ含めない。
   // 筆記具のサイズ・角度・光源もフレームごとに変えられる。
-  LayoutSettings:=S; LayoutSettings.PenSize:=1; LayoutSettings.PenAngle:=0; LayoutSettings.LightX:=0; LayoutSettings.LightY:=0;
+  LayoutSettings:=S; LayoutSettings.PenSizePx:=0; LayoutSettings.LegacyPenSize:=0;
+  LayoutSettings.PenAngle:=0; LayoutSettings.LightX:=0; LayoutSettings.LightY:=0;
   Key:=S.Text+'|'+SettingsJSON(LayoutSettings);
   if (Key=FKey) and (FRevision=LearningRevision) then Exit;
   FKey:=''; FRevision:=-1;
@@ -243,6 +252,20 @@ procedure Blend(var Dest: TPIXEL_RGBA; Color: Cardinal; Alpha: Integer);
 var DA,OutA: Integer;
 begin
   Alpha:=EnsureRange(Alpha,0,255); if Alpha=0 then Exit;
+  if (Dest.A=0) or (Alpha=255) then
+  begin
+    Dest.R:=(Color shr 16) and 255; Dest.G:=(Color shr 8) and 255;
+    Dest.B:=Color and 255; Dest.A:=Alpha;
+    Exit;
+  end;
+  if Dest.A=255 then
+  begin
+    DA:=255-Alpha;
+    Dest.R:=(Integer((Color shr 16) and 255)*Alpha+Integer(Dest.R)*DA+127) div 255;
+    Dest.G:=(Integer((Color shr 8) and 255)*Alpha+Integer(Dest.G)*DA+127) div 255;
+    Dest.B:=(Integer(Color and 255)*Alpha+Integer(Dest.B)*DA+127) div 255;
+    Exit;
+  end;
   DA:=(Integer(Dest.A)*(255-Alpha)+127) div 255; OutA:=Alpha+DA;
   Dest.R:=(Integer((Color shr 16) and 255)*Alpha+Integer(Dest.R)*DA+OutA div 2) div OutA;
   Dest.G:=(Integer((Color shr 8) and 255)*Alpha+Integer(Dest.G)*DA+OutA div 2) div OutA;
@@ -253,61 +276,199 @@ end;
 // GroundTipは紙面上のペン先。軸の各断面の高さを光源方向へ平行投影する。
 // ペン先の接触時は影も同一点。軸の後端ほど高く、投影距離とぼかしが増える。
 // 光源XYはペン先基準、高さ200固定の方向光。画面上ではY正が下。
-procedure DrawPenShadow(var Output: TWritingPixels; W,H: Integer; const GroundTip: TPointF;
-  const S: TWritingSettings; GlobalScale,Opacity,Lift: Double);
-var TipHeight,Height,Scale,PenSize,Angle,CS,SN,LX,LY,Blur,Padding,Fade,U,T,PX,PY,D,Alpha: Double;
-  AX,AY,AxisLength,UnitX,UnitY,SideFactor,Center,Width,Along,Across,Len: Double;
-  Tip,Back: TPointF; X,Y,X0,X1,Y0,Y1: Integer;
+// 筆記具モデルの倍率を筆記具・手・影で共有する。全長の指定は拡大率100%を基準とする。
+function PenModelScale(const S: TWritingSettings; Length: Double): Double;
+var SizePx: Double;
 begin
+  SizePx:=SafeNumber(S.PenSizePx,0,0,AW_PEN_SIZE_MAX_PX);
+  if SizePx>0 then Exit(SizePx/Length);
+  if S.LegacyPenSize>0 then Exit(SafeNumber(S.LegacyPenSize,1,0.3,3));
+  Result:=AW_PEN_SIZE_DEFAULT_PX/Length;
+end;
+
+function ShadowFalloff(Value: Double): Double; inline;
+var At: Double; Index: Integer;
+begin
+  At:=(Value+40)*ShadowStepsPerUnit;
+  Index:=Trunc(At);
+  if Index=ShadowResponseSize then Exit(ShadowResponse[Index]);
+  Result:=ShadowResponse[Index]+(ShadowResponse[Index+1]-ShadowResponse[Index])*(At-Index);
+end;
+
+function DrawPenShadow(var Output: TWritingPixels; W,H: Integer; const GroundTip: TPointF;
+  const S: TWritingSettings; GlobalScale,Opacity,Lift: Double): TRect;
+var TipHeight,Height,Scale,PenSize,Angle,CS,SN,LX,LY,Blur,Padding,Fade,U,T,PX,PY,D,Alpha: Double;
+  AX,AY,AxisLength,UnitX,UnitY,SideFactor,Center,Width,Along,Across,Len,Delta,Strength,Z,A,B,AcrossBound: Double;
+  Tip,Back: TPointF; X,Y,X0,X1,Y0,Y1,RowX0,RowX1: Integer;
+  FlatFeather: Boolean;
+begin
+  Result:=TRect.Empty;
   TipHeight:=SafeNumber(S.LiftHeight,16,0,80)*Lift;
-  PenSize:=SafeNumber(S.PenSize,1,0.3,3); Scale:=Max(0.02,PenSize*GlobalScale);
+  Len:=PenLength(S.Pen); PenSize:=PenModelScale(S,Len);
+  Scale:=Max(1E-6,PenSize*GlobalScale);
   Angle:=(SafeNumber(S.PenAngle,35,-180,180)-90)*Pi/180; CS:=Cos(Angle); SN:=Sin(Angle);
   if S.Hand=whLeft then CS:=-CS;
   LX:=SafeNumber(S.LightX,-100,-400,400)/200; LY:=SafeNumber(S.LightY,-100,-400,400)/200;
   Tip:=PointF(GroundTip.X-LX*TipHeight*GlobalScale,GroundTip.Y-LY*TipHeight*GlobalScale);
-  Len:=PenLength(S.Pen); AX:=Len*Scale*(CS-AW_PEN_SHAFT_RISE*LX); AY:=Len*Scale*(SN+AW_PEN_SHAFT_RISE*(1-LY));
+  AX:=Len*Scale*(CS-AW_PEN_SHAFT_RISE*LX); AY:=Len*Scale*(SN+AW_PEN_SHAFT_RISE*(1-LY));
   Back:=PointF(Tip.X+AX,Tip.Y+AY); AxisLength:=Hypot(AX,AY);
   UnitX:=1; UnitY:=0; if AxisLength>1E-6 then begin UnitX:=AX/AxisLength; UnitY:=AY/AxisLength end;
   SideFactor:=UnitX*CS+UnitY*SN;
   if S.Hand=whLeft then SideFactor:=-SideFactor;
+  AcrossBound:=PenMaxWidth(S.Pen)*Scale*Abs(SideFactor);
   Blur:=Max(0.25,(0.35+(TipHeight+Len*PenSize*AW_PEN_SHAFT_RISE)*0.05)*GlobalScale);
   Padding:=PenMaxWidth(S.Pen)*Scale+Blur*3.5;
   X0:=Max(0,Floor(Min(Tip.X,Back.X)-Padding)); X1:=Min(W-1,Ceil(Max(Tip.X,Back.X)+Padding));
   Y0:=Max(0,Floor(Min(Tip.Y,Back.Y)-Padding)); Y1:=Min(H-1,Ceil(Max(Tip.Y,Back.Y)+Padding));
-  {$IFDEF AW_PROFILE}Inc(RenderProfile.ShadowPixels,Int64(Max(0,X1-X0+1))*Max(0,Y1-Y0+1));{$ENDIF}
-  for Y:=Y0 to Y1 do for X:=X0 to X1 do
+  if (X0>X1) or (Y0>Y1) then Exit;
+  Result:=Rect(X0,Y0,X1+1,Y1+1);
+  for Y:=Y0 to Y1 do
   begin
-    PX:=X+0.5-Tip.X; PY:=Y+0.5-Tip.Y;
-    Along:=PX*UnitX+PY*UnitY;
-    T:=1; if AxisLength>1E-6 then T:=EnsureRange(Along/AxisLength,0.0,1.0);
-    U:=T*Len; Height:=TipHeight+U*PenSize*AW_PEN_SHAFT_RISE;
-    PenCrossSection(S.Pen,U,Center,Width);
-    Across:=Abs(-PX*UnitY+PY*UnitX-Center*Scale*SideFactor);
-    Width:=Width*Scale*Abs(SideFactor);
-    if AxisLength<=1E-6 then Width:=PenMaxWidth(S.Pen)*Scale;
-    if (S.Pen=pkQuill) and (Along>=0) and (Along<=AxisLength) then D:=Across-Width
-    else D:=Hypot(Along-T*AxisLength,Across)-Width;
-    Blur:=Max(0.25,(0.35+Height*0.05)*GlobalScale);
-    if D>Blur*3.5 then Continue;
-    Fade:=Min(1.0,Height/3); Fade:=Fade*Fade*(3-2*Fade);
-    Alpha:=0.28*Fade*Opacity/(1+Height*0.012)/(1+Exp(EnsureRange(D*1.6/Blur,-40.0,40.0)));
-    Blend(Output[Y*W+X],$000000,Round(Alpha*255));
+    PY:=Y+0.5-Tip.Y;
+    RowX0:=X0; RowX1:=X1;
+    // 軸を包む帯の外側は、どの断面のぼかしも届かない。
+    if (AxisLength>1E-6) and (Abs(UnitY)>1E-9) then
+    begin
+      A:=Tip.X-0.5+(PY*UnitX-Padding)/UnitY;
+      B:=Tip.X-0.5+(PY*UnitX+Padding)/UnitY;
+      RowX0:=Max(X0,Floor(EnsureRange(Min(A,B),X0-1.0,X1+1.0)));
+      RowX1:=Min(X1,Ceil(EnsureRange(Max(A,B),X0-1.0,X1+1.0)));
+    end;
+    {$IFDEF AW_PROFILE}Inc(RenderProfile.ShadowPixels,Max(0,RowX1-RowX0+1));{$ENDIF}
+    for X:=RowX0 to RowX1 do
+    begin
+      PX:=X+0.5-Tip.X;
+      Along:=PX*UnitX+PY*UnitY;
+      T:=1; if AxisLength>1E-6 then T:=EnsureRange(Along/AxisLength,0.0,1.0);
+      U:=T*Len; Height:=TipHeight+U*PenSize*AW_PEN_SHAFT_RISE;
+      Blur:=Max(0.25,(0.35+Height*0.05)*GlobalScale);
+      Across:=-PX*UnitY+PY*UnitX;
+      if (AxisLength>1E-6) and (Abs(Across)>AcrossBound+Blur*3.5) then Continue;
+      PenCrossSection(S.Pen,U,Center,Width);
+      Across:=Abs(Across-Center*Scale*SideFactor);
+      Width:=Width*Scale*Abs(SideFactor);
+      if AxisLength<=1E-6 then Width:=PenMaxWidth(S.Pen)*Scale;
+      Delta:=Along-T*AxisLength;
+      FlatFeather:=(S.Pen=pkQuill) and (Along>=0) and (Along<=AxisLength);
+      if FlatFeather then D:=Across-Width else D:=Sqrt(Sqr(Delta)+Sqr(Across))-Width;
+      if D>Blur*3.5 then Continue;
+      Fade:=Min(1.0,Height/3); Fade:=Fade*Fade*(3-2*Fade);
+      Strength:=0.28*Fade*Opacity/(1+Height*0.012);
+      Z:=EnsureRange(D*1.6/Blur,-40.0,40.0);
+      Alpha:=Strength*255*ShadowFalloff(Z);
+      // 線形補間の誤差で8bit丸めが変わり得るときだけ、従来の式で求め直す。
+      if Abs(Frac(Alpha)-0.5)<0.001 then
+      begin
+        if not FlatFeather then D:=Hypot(Delta,Across)-Width;
+        Alpha:=Strength/(1+Exp(EnsureRange(D*1.6/Blur,-40.0,40.0)))*255;
+      end;
+      Blend(Output[Y*W+X],$000000,Round(Alpha));
+    end;
   end;
 end;
 
-procedure DrawPen(var Output: TWritingPixels; W,H: Integer; const Tip: TPointF;
-  const S: TWritingSettings; GlobalScale,Opacity,Lift: Double; Hand: TWritingHand);
-var X,Y,X0,Y0,X1,Y1,SX,SY,Hits,BandBottom: Integer;
+procedure ClearReducedLayer(var Pixels: TWritingPixels; W,H,Factor: Integer; out SW,SH: Integer);
+begin
+  SW:=(W+Factor-1) div Factor+2; SH:=(H+Factor-1) div Factor+2;
+  SetLength(Pixels,SW*SH);
+  FillChar(Pixels[0],SW*SH*SizeOf(TPIXEL_RGBA),0);
+end;
+
+procedure CompositeReducedLayer(var Output: TWritingPixels; const Pixels: TWritingPixels;
+  W,H,SW,Shift: Integer; const Bounds: TRect; Colored: Boolean);
+var Factor,WeightShift,Weight,Mask,Half: Integer;
+  X,Y,SX,SY,FX,FY,At,Dest,Upper,Lower,Alpha,Total,WA,WB,WC,WD,R,G,B: Integer;
+  A,Below,Right,Diagonal: TPIXEL_RGBA;
+  Color: Cardinal;
+begin
+  if Bounds.IsEmpty then Exit;
+  Factor:=1 shl Shift;
+  WeightShift:=Shift+1; Weight:=1 shl WeightShift; Mask:=Weight-1; Half:=Weight*Weight div 2;
+  for Y:=Max(0,(Bounds.Top-2)*Factor) to Min(H,Bounds.Bottom*Factor)-1 do
+  begin
+    SY:=2*Y+Factor+1; FY:=SY and Mask; SY:=SY shr WeightShift;
+    Dest:=Y*W+Max(0,(Bounds.Left-2)*Factor);
+    for X:=Max(0,(Bounds.Left-2)*Factor) to Min(W,Bounds.Right*Factor)-1 do
+    begin
+      SX:=2*X+Factor+1; FX:=SX and Mask; SX:=SX shr WeightShift;
+      At:=SY*SW+SX;
+      A:=Pixels[At]; Right:=Pixels[At+1]; Below:=Pixels[At+SW]; Diagonal:=Pixels[At+SW+1];
+      Upper:=A.A*(Weight-FX)+Right.A*FX;
+      Lower:=Below.A*(Weight-FX)+Diagonal.A*FX;
+      Total:=Upper*(Weight-FY)+Lower*FY;
+      Alpha:=(Total+Half) shr (2*WeightShift);
+      if Alpha>0 then
+      begin
+        Color:=0;
+        if Colored then
+        begin
+          // 透明側のRGBは補間に混ぜず、輪郭に黒い縁が出ないようにする。
+          WA:=A.A*(Weight-FX)*(Weight-FY); WB:=Right.A*FX*(Weight-FY);
+          WC:=Below.A*(Weight-FX)*FY; WD:=Diagonal.A*FX*FY;
+          R:=(A.R*WA+Right.R*WB+Below.R*WC+Diagonal.R*WD+Total div 2) div Total;
+          G:=(A.G*WA+Right.G*WB+Below.G*WC+Diagonal.G*WD+Total div 2) div Total;
+          B:=(A.B*WA+Right.B*WB+Below.B*WC+Diagonal.B*WD+Total div 2) div Total;
+          Color:=(Cardinal(R) shl 16) or (Cardinal(G) shl 8) or Cardinal(B);
+        end;
+        Blend(Output[Dest],Color,Alpha);
+      end;
+      Inc(Dest);
+    end;
+  end;
+end;
+
+procedure DrawWritingShadow(var Output,Layer: TWritingPixels; W,H: Integer; const Tip: TPointF;
+  const S: TWritingSettings; GlobalScale,Opacity,Lift,LengthPx: Double);
+var Bounds: TRect; Shift,Factor,SW,SH: Integer;
+begin
+  if LengthPx<1024 then
+  begin
+    DrawPenShadow(Output,W,H,Tip,S,GlobalScale,Opacity,Lift);
+    Exit;
+  end;
+  // 大きな影はぼかしの幅も広い。影のアルファだけを低い解像度で求める。
+  Shift:=1;
+  if LengthPx>=1400 then Shift:=2;
+  if LengthPx>=2800 then Shift:=3;
+  Factor:=1 shl Shift;
+  ClearReducedLayer(Layer,W,H,Factor,SW,SH);
+  Bounds:=DrawPenShadow(Layer,SW,SH,PointF(Tip.X/Factor+1,Tip.Y/Factor+1),
+    S,GlobalScale/Factor,Opacity,Lift);
+  CompositeReducedLayer(Output,Layer,W,H,SW,Shift,Bounds,False);
+end;
+
+function DrawPen(var Output: TWritingPixels; W,H: Integer; const Tip: TPointF;
+  const S: TWritingSettings; GlobalScale,Opacity,Lift: Double; Hand: TWritingHand): TRect;
+var X,Y,X0,Y0,X1,Y1,SX,SY,Hits,BandBottom,Top,Bottom,PenX0,PenX1,OpaqueAlpha: Integer;
   Angle,CS,SN,Scale,Len,Radius,U,V,PX,PY,Padding,Grip,GripCenter,GripWidth,PenDepth,Side,LightX,LightY: Double;
   Color,SampleColor: Cardinal;
   RSum,GSum,BSum,RowX0,RowX1: Integer; Back: TPointF;
-  Margin,DY,LowX,HighX,A,B: Double;
+  Margin,BodyMargin,InvScale,DY,LowX,HighX,A,B: Double;
   HandBounds: TRect; Samples: PGripSamples; HandSample: TGripSample;
-  ClipPen: Boolean;
+  ClipPen,SampleInstrument,UseBodyCenter: Boolean;
   Light: TPenLight;
+  procedure PenRowBounds(Y: Integer; out Left,Right: Integer);
+  begin
+    Left:=W; Right:=-1;
+    if (Y<Y0) or (Y>Y1) then Exit;
+    if not ClipPen then begin Left:=X0; Right:=X1; Exit end;
+    DY:=Y+0.5-Tip.Y; LowX:=X0+0.5-Tip.X; HighX:=X1+0.5-Tip.X;
+    if Abs(CS)>1E-9 then
+    begin
+      A:=(-Margin-DY*SN)/CS; B:=(Len*Scale+Margin-DY*SN)/CS;
+      LowX:=Max(LowX,Min(A,B)); HighX:=Min(HighX,Max(A,B));
+    end else if (DY*SN< -Margin) or (DY*SN>Len*Scale+Margin) then Exit;
+    if Abs(SN)>1E-9 then
+    begin
+      A:=(-Padding-DY*CS)/(-SN); B:=(Padding-DY*CS)/(-SN);
+      LowX:=Max(LowX,Min(A,B)); HighX:=Min(HighX,Max(A,B));
+    end else if Abs(DY*CS)>Padding then Exit;
+    if LowX>HighX then Exit;
+    Left:=Max(X0,Floor(LowX+Tip.X-0.5)); Right:=Min(X1,Ceil(HighX+Tip.X-0.5));
+  end;
 begin
   Angle:=(SafeNumber(S.PenAngle,35,-180,180)-90)*Pi/180; CS:=Cos(Angle); SN:=Sin(Angle);
-  Scale:=Max(0.02,SafeNumber(S.PenSize,1,0.3,3)*GlobalScale); Len:=PenLength(S.Pen); Radius:=Len*Scale+3;
+  Len:=PenLength(S.Pen); Scale:=Max(1E-6,PenModelScale(S,Len)*GlobalScale); Radius:=Len*Scale+3;
   LightX:=SafeNumber(S.LightX,-100,-400,400); LightY:=SafeNumber(S.LightY,-100,-400,400);
   HandBounds:=Rect(0,0,0,0);
   Grip:=PenGripDistance(S.Pen);
@@ -323,75 +484,109 @@ begin
   X0:=Max(0,Floor(Tip.X-Radius)); X1:=Min(W-1,Ceil(Tip.X+Radius));
   Y0:=Max(0,Floor(Tip.Y-Radius)); Y1:=Min(H-1,Ceil(Tip.Y+Radius));
   ClipPen:=True {$IFDEF AW_PROFILE}and not ProfileFullScan{$ENDIF};
+  Margin:=0.25*(Abs(CS)+Abs(SN));
+  UseBodyCenter:=(Scale>=8) and (Hand=nil) and (S.Pen<>pkQuill)
+    {$IFDEF AW_PROFILE}and not ProfileFullScan{$ENDIF};
+  InvScale:=1/Scale;
+  BodyMargin:=Margin*InvScale;
+  OpaqueAlpha:=Round(255*Opacity*(1-Lift*0.15));
   if ClipPen then begin
     Back:=PointF(Tip.X+Len*Scale*CS,Tip.Y+Len*Scale*SN); Padding:=PenMaxWidth(S.Pen)*Scale+1;
     X0:=Max(0,Floor(Min(Tip.X,Back.X)-Padding)); X1:=Min(W-1,Ceil(Max(Tip.X,Back.X)+Padding));
     Y0:=Max(0,Floor(Min(Tip.Y,Back.Y)-Padding)); Y1:=Min(H-1,Ceil(Max(Tip.Y,Back.Y)+Padding));
   end;
+  Padding:=PenMaxWidth(S.Pen)*Scale+Margin;
+  Top:=Y0; Bottom:=Y1;
+  Result:=Rect(X0,Y0,X1+1,Y1+1);
   if not HandBounds.IsEmpty then
   begin
-    X0:=Min(X0,HandBounds.Left); X1:=Max(X1,HandBounds.Right-1);
-    Y0:=Min(Y0,HandBounds.Top); Y1:=Max(Y1,HandBounds.Bottom-1);
-    ClipPen:=False;
+    Top:=Min(Top,HandBounds.Top); Bottom:=Max(Bottom,HandBounds.Bottom-1);
+    UnionRect(Result,Result,HandBounds);
   end;
-  Margin:=0.25*(Abs(CS)+Abs(SN));
-  BandBottom:=Y0;
-  for Y:=Y0 to Y1 do
+  BandBottom:=Top;
+  for Y:=Top to Bottom do
   begin
     if (Hand<>nil) and (Y=BandBottom) then
     begin
-      BandBottom:=Min(Y1+1,Y+AW_HAND_BAND_ROWS);
+      BandBottom:=Min(Bottom+1,(Y div AW_HAND_BAND_ROWS+1)*AW_HAND_BAND_ROWS);
       Hand.RasterBand(Y,BandBottom);
     end;
-    RowX0:=X0; RowX1:=X1;
-    // 4サンプルのいずれも届かない、筆記具の外接矩形の外側は走査しない。
-    if ClipPen then begin
-      DY:=Y+0.5-Tip.Y; LowX:=X0+0.5-Tip.X; HighX:=X1+0.5-Tip.X;
-      if Abs(CS)>1E-9 then begin
-        A:=(-Margin-DY*SN)/CS; B:=(Len*Scale+Margin-DY*SN)/CS;
-        LowX:=Max(LowX,Min(A,B)); HighX:=Min(HighX,Max(A,B));
-      end else if (DY*SN< -Margin) or (DY*SN>Len*Scale+Margin) then Continue;
-      if Abs(SN)>1E-9 then begin
-        A:=(-PenMaxWidth(S.Pen)*Scale-Margin-DY*CS)/(-SN);
-        B:=(PenMaxWidth(S.Pen)*Scale+Margin-DY*CS)/(-SN);
-        LowX:=Max(LowX,Min(A,B)); HighX:=Min(HighX,Max(A,B));
-      end else if Abs(DY*CS)>PenMaxWidth(S.Pen)*Scale+Margin then Continue;
-      RowX0:=Max(X0,Floor(LowX+Tip.X-0.5)); RowX1:=Min(X1,Ceil(HighX+Tip.X-0.5));
-    end;
-    {$IFDEF AW_PROFILE}Inc(RenderProfile.PenPixels,Max(0,RowX1-RowX0+1));{$ENDIF}
-    for X:=RowX0 to RowX1 do
-  begin
-    Hits:=0; RSum:=0; GSum:=0; BSum:=0;
-    Samples:=nil;
-    if Hand<>nil then Samples:=Hand.SamplesAt(X,Y);
-    for SY:=0 to 1 do for SX:=0 to 1 do
+    PenRowBounds(Y,PenX0,PenX1);
+    RowX0:=PenX0; RowX1:=PenX1;
+    if (Y>=HandBounds.Top) and (Y<HandBounds.Bottom) then
     begin
-      PX:=X+0.25+SX*0.5-Tip.X; PY:=Y+0.25+SY*0.5-Tip.Y;
-      U:=(PX*CS+PY*SN)/Scale; V:=(-PX*SN+PY*CS)/Scale;
-      SampleColor:=SamplePen(S.Pen,U,V*Side,Len,Light,PenDepth);
-      if Samples<>nil then
-      begin
-        HandSample:=Samples^[SY*2+SX];
-        // 軸の根元側ほど紙から高くなり、手前を通る。影と同じ傾きを使う。
-        if (HandSample.Color<>0) and ((SampleColor=0) or (HandSample.Depth>PenDepth+(U-Grip)*AW_PEN_SHAFT_RISE)) then
-          SampleColor:=HandSample.Color;
-      end;
-      if SampleColor=0 then Continue;
-      Inc(Hits); Inc(RSum,(SampleColor shr 16) and 255);
-      Inc(GSum,(SampleColor shr 8) and 255); Inc(BSum,SampleColor and 255);
+      RowX0:=Min(RowX0,HandBounds.Left); RowX1:=Max(RowX1,HandBounds.Right-1);
     end;
-    if Hits=0 then Continue;
-    Color:=(Cardinal(RSum div Hits) shl 16) or (Cardinal(GSum div Hits) shl 8) or Cardinal(BSum div Hits);
-    Blend(Output[Y*W+X],Color,Round(Hits*255*Opacity*(1-Lift*0.15)/4));
+    {$IFDEF AW_PROFILE}Inc(RenderProfile.PenPixels,Max(0,PenX1-PenX0+1));{$ENDIF}
+    for X:=RowX0 to RowX1 do
+    begin
+      if UseBodyCenter then
+      begin
+        PX:=X+0.5-Tip.X; PY:=Y+0.5-Tip.Y;
+        U:=(PX*CS+PY*SN)*InvScale; V:=(-PX*SN+PY*CS)*InvScale;
+        if TrySamplePenBody(S.Pen,U,V*Side,BodyMargin,Len,Light,SampleColor) then
+        begin
+          Blend(Output[Y*W+X],SampleColor,OpaqueAlpha);
+          Continue;
+        end;
+      end;
+      SampleInstrument:=(X>=PenX0) and (X<=PenX1);
+      Samples:=nil;
+      if Hand<>nil then Samples:=Hand.SamplesAt(X,Y);
+      if not SampleInstrument and (Samples=nil) then Continue;
+      Hits:=0; RSum:=0; GSum:=0; BSum:=0;
+      for SY:=0 to 1 do for SX:=0 to 1 do
+      begin
+        SampleColor:=0; U:=0; PenDepth:=0;
+        // 手だけがある範囲ではペンの断面や材質を計算しない。
+        if SampleInstrument then
+        begin
+          PX:=X+0.25+SX*0.5-Tip.X; PY:=Y+0.25+SY*0.5-Tip.Y;
+          U:=(PX*CS+PY*SN)/Scale; V:=(-PX*SN+PY*CS)/Scale;
+          SampleColor:=SamplePen(S.Pen,U,V*Side,Len,Light,PenDepth);
+        end;
+        if Samples<>nil then
+        begin
+          HandSample:=Samples^[SY*2+SX];
+          // 軸の根元側ほど紙から高くなり、手前を通る。影と同じ傾きを使う。
+          if (HandSample.Color<>0) and ((SampleColor=0) or (HandSample.Depth>PenDepth+(U-Grip)*AW_PEN_SHAFT_RISE)) then
+            SampleColor:=HandSample.Color;
+        end;
+        if SampleColor=0 then Continue;
+        Inc(Hits); Inc(RSum,(SampleColor shr 16) and 255);
+        Inc(GSum,(SampleColor shr 8) and 255); Inc(BSum,SampleColor and 255);
+      end;
+      if Hits=0 then Continue;
+      Color:=(Cardinal(RSum div Hits) shl 16) or (Cardinal(GSum div Hits) shl 8) or Cardinal(BSum div Hits);
+      Blend(Output[Y*W+X],Color,Round(Hits*255*Opacity*(1-Lift*0.15)/4));
+    end;
   end;
+end;
+
+procedure DrawWritingPen(var Output,Layer: TWritingPixels; W,H: Integer; const Tip: TPointF;
+  const S: TWritingSettings; GlobalScale,Opacity,Lift,LengthPx: Double; Hand: TWritingHand);
+var Bounds: TRect; Shift,Factor,SW,SH: Integer;
+begin
+  if (Hand=nil) or (LengthPx<1024) then
+  begin
+    DrawPen(Output,W,H,Tip,S,GlobalScale,Opacity,Lift,Hand);
+    Exit;
   end;
+  // 大きな手はペンと同じ縮小面で奥行きを比較してから、合成した輪郭を引き伸ばす。
+  Shift:=1;
+  if LengthPx>=1400 then Shift:=2;
+  Factor:=1 shl Shift;
+  ClearReducedLayer(Layer,W,H,Factor,SW,SH);
+  Bounds:=DrawPen(Layer,SW,SH,PointF(Tip.X/Factor+1,Tip.Y/Factor+1),
+    S,GlobalScale/Factor,Opacity,Lift,Hand);
+  CompositeReducedLayer(Output,Layer,W,H,SW,Shift,Bounds,True);
 end;
 
 procedure TWritingRenderer.Render(const Input: TWritingPixels; Width,Height: Integer;
   Time: Double; const S: TWritingSettings; var Output: TWritingPixels);
 var GlobalScale,OffsetX,OffsetY,Opacity,D,LocalD,Scale,PX,PY,FX,FY,Alpha,WX,WY: Double;
   PG: TPlacedGlyph; G: TWritingGlyph; X,Y,X0,Y0,X1,Y1,IX,IY,SX,SY,MX,MY,Index: Integer;
-  Complete: Boolean; Pen: TPointF; Lift: Double;
+  Complete: Boolean; Pen: TPointF; Lift,Len,LengthPx: Double;
   {$IFDEF AW_PROFILE}Stamp: Int64;{$ENDIF}
 begin
   if (Width<=0) or (Height<=0) or (Width>8192) or (Height>8192) or
@@ -438,8 +633,9 @@ begin
   if S.ShowPen and (S.Pen<>pkNone) and PenAt(D,Pen,Lift) then
   begin
     Pen:=PointF(OffsetX+Pen.X*GlobalScale,OffsetY+Pen.Y*GlobalScale);
+    Len:=PenLength(S.Pen); LengthPx:=Len*PenModelScale(S,Len)*GlobalScale;
     {$IFDEF AW_PROFILE}Stamp:=TStopwatch.GetTimeStamp;{$ENDIF}
-    DrawPenShadow(Output,Width,Height,Pen,S,GlobalScale,Opacity,Lift);
+    DrawWritingShadow(Output,FPenLayer,Width,Height,Pen,S,GlobalScale,Opacity,Lift,LengthPx);
     {$IFDEF AW_PROFILE}Inc(RenderProfile.ShadowTicks,TStopwatch.GetTimeStamp-Stamp);{$ENDIF}
     Pen.Y:=Pen.Y-SafeNumber(S.LiftHeight,16,0,80)*Lift*GlobalScale;
     {$IFDEF AW_PROFILE}Stamp:=TStopwatch.GetTimeStamp;{$ENDIF}
@@ -447,10 +643,18 @@ begin
     else
     begin
       if FHand=nil then FHand:=TWritingHand.Create;
-      DrawPen(Output,Width,Height,Pen,S,GlobalScale,Opacity,Lift,FHand);
+      DrawWritingPen(Output,FPenLayer,Width,Height,Pen,S,GlobalScale,Opacity,Lift,LengthPx,FHand);
     end;
     {$IFDEF AW_PROFILE}Inc(RenderProfile.PenTicks,TStopwatch.GetTimeStamp-Stamp);{$ENDIF}
   end;
 end;
 
+procedure InitializeShadowResponse;
+var I: Integer;
+begin
+  for I:=0 to High(ShadowResponse) do ShadowResponse[I]:=1/(1+Exp(I/ShadowStepsPerUnit-40));
+end;
+
+initialization
+  InitializeShadowResponse;
 end.

@@ -42,7 +42,7 @@ begin
   if string(Name)='TMemo' then Memo:=Wnd;
   if string(Name)='TScrollBox' then Scroll:=Wnd;
   if string(Name)='TPageControl' then Page:=Wnd;
-  if string(Name)='TNumberBox' then PenSize:=Wnd;
+  if (string(Name)='TWritingValueSlider') and (string(Caption)='ペン（px）') then PenSize:=Wnd;
   if string(Name)='TListBox' then Characters:=Wnd;
   if string(Name)='TWritingStrokeListBox' then Strokes:=Wnd;
   if (string(Name)='TButton') and (string(Caption)='先頭から再生') then Replay:=Wnd;

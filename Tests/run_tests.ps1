@@ -6,6 +6,7 @@
     [switch]$DpiOnly,
     [switch]$NoUI,
     [switch]$LayoutOnly,
+    [switch]$CloseOnly,
     [switch]$GlyphSamplesOnly,
     [string]$GlyphSampleText = '自'
 )
@@ -32,6 +33,7 @@ try {
     elseif ($GlyphSamplesOnly) { $testArguments += @('--glyph-samples', $GlyphSampleText) }
     elseif ($NoUI) { $testArguments += '--no-ui' }
     elseif ($LayoutOnly) { $testArguments += '--layout-only' }
+    elseif ($CloseOnly) { $testArguments += '--close-only' }
     & (Join-Path $buildDirectory "$testProgram.exe") @testArguments
     if ($LASTEXITCODE -ne 0) { throw 'Production AUF2 tests failed.' }
 }

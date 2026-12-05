@@ -53,6 +53,7 @@ var
   PenItem,HandItem: PFILTER_ITEM_SELECT;
   InkColorItem: PFILTER_ITEM_COLOR;
   Tracks: array[0..9] of PFILTER_ITEM_TRACK;
+  LegacyPenSizeTrack,LetterGapTrack,LineGapTrack: PFILTER_ITEM_TRACK;
   Button: PFILTER_ITEM_BUTTON;
   Video: TFILTER_PROC_VIDEO; Obj: TOBJECT_INFO; Scene: TSCENE_INFO;
   Captured,HostInput: TWritingPixels;
@@ -62,15 +63,16 @@ var
   DialogHandle,MemoHandle,PageHandle,PenHandle,HandHandle,AngleHandle,ApplyHandle: HWND;
   LightXHandle,LightYHandle: HWND;
   PenSizeHandle,MoveSpeedHandle: HWND;
-  ChangeAngleInDialog,UILayoutOnly: Boolean;
+  ChangeAngleInDialog,UILayoutOnly,UICloseOnly: Boolean;
   PreviewSurface,EditorSurface: HWND;
   UITimer: UINT_PTR;
   UIStage,UICount,UIEdits,DialogPenChoice,DialogInitialPenChoice: Integer;
   UIError: string;
-  UIValues: array[0..10] of UTF8String;
+  UIValues: array[0..11] of UTF8String;
   EditingTimer: UINT_PTR;
   EditingStage,EditingTicks,EditingInitialCount: Integer;
-  EditingStrokeList: HWND;
+  CloseCase: Integer;
+  EditingStrokeList,EditingCharacterList: HWND;
   EditingError,EditingFile: string;
   EditingPoint: TPoint;
   EditingGlyphPoint: TPointF;
@@ -117,7 +119,9 @@ begin
   Tracks[0]^.Value:=S.X; Tracks[1]^.Value:=S.Y; Tracks[2]^.Value:=S.Scale;
   Tracks[3]^.Value:=S.Transparency; Tracks[4]^.Value:=S.Speed; Tracks[5]^.Value:=S.PenAngle; PenItem^.Value:=PenChoiceValue(S.Pen);
   Tracks[6]^.Value:=S.LightX; Tracks[7]^.Value:=S.LightY;
-  Tracks[8]^.Value:=S.PenSize*100; Tracks[9]^.Value:=S.MoveSpeed;
+  Tracks[8]^.Value:=S.PenSizePx; Tracks[9]^.Value:=S.MoveSpeed;
+  LegacyPenSizeTrack^.Value:=S.LegacyPenSize*100;
+  LetterGapTrack^.Value:=0; LineGapTrack^.Value:=0;
   HandItem^.Value:=Ord(S.Hand);
   InkColorItem^.R:=Byte(S.InkColor shr 16); InkColorItem^.G:=Byte(S.InkColor shr 8);
   InkColorItem^.B:=Byte(S.InkColor);
@@ -155,8 +159,9 @@ end;
 
 procedure Bind;
 var P: PPointer; I,N: Integer; Name: string; Choice: ^TFILTER_ITEM_SELECT_ITEM;
+  SizeTrack: ^TFILTER_ITEM_TRACK2; LegacySizeHidden: Boolean;
 begin
-  P:=PPointer(Table^.Items); N:=0;
+  P:=PPointer(Table^.Items); N:=0; LegacySizeHidden:=False;
   while P^<>nil do
   begin
     Inc(N); Check(N<30,'Unterminated parameters'); Name:=PItem(P^)^.Name;
@@ -175,18 +180,32 @@ begin
     if Name='ペン角度' then Tracks[5]:=PFILTER_ITEM_TRACK(P^);
     if Name='光源X' then Tracks[6]:=PFILTER_ITEM_TRACK(P^);
     if Name='光源Y' then Tracks[7]:=PFILTER_ITEM_TRACK(P^);
-    if Name='ペンサイズ' then Tracks[8]:=PFILTER_ITEM_TRACK(P^);
+    if Name='ペンサイズ (px)' then Tracks[8]:=PFILTER_ITEM_TRACK(P^);
+    if Name='字間 (%)' then LetterGapTrack:=PFILTER_ITEM_TRACK(P^);
+    if Name='行間 (%)' then LineGapTrack:=PFILTER_ITEM_TRACK(P^);
+    if Name='ペンサイズ' then
+      if string(PItem(P^)^.ItemType)='track' then LegacyPenSizeTrack:=PFILTER_ITEM_TRACK(P^)
+      else if string(PItem(P^)^.ItemType)='hiderule' then LegacySizeHidden:=True;
     Inc(P);
   end;
-  Check(N=19,'Expected 15 visible parameters, two pen group markers, hidden details and hiding rule');
+  Check(N=23,'Expected 17 visible parameters, two pen group markers, two hidden parameters and their rules');
   Check((TextItem<>nil) and (DetailsItem<>nil) and (PenItem<>nil) and (Button<>nil),'Missing parameters');
   Check((InkColorItem<>nil) and (InkColorItem^.R=255) and (InkColorItem^.G=255) and
     (InkColorItem^.B=255),'Host ink color must be registered with a white default');
   Check((SizeOf(TFILTER_ITEM_TEXT)=3*SizeOf(Pointer)) and (string(TextItem^.ItemType)='text'),
     'Host text input must use the SDK multiline text item');
   for I:=Low(Tracks) to High(Tracks) do Check(Tracks[I]<>nil,'Missing track');
-  Check((Tracks[8]^.Value=100) and (Abs(Tracks[8]^.Step-0.01)<1E-12),'Pen size must default to 100 with step 0.01');
+  Check((LegacyPenSizeTrack<>nil) and LegacySizeHidden and (LegacyPenSizeTrack^.Value=0),
+    'Saved percentage track must be hidden and absent on new effects');
+  SizeTrack:=Pointer(Tracks[8]);
+  Check((SizeOf(TFILTER_ITEM_TRACK2)=64) and (string(SizeTrack^.Track.ItemType)='track2') and
+    (SizeTrack^.Track.Value=0) and (SizeTrack^.Track.S=0) and (SizeTrack^.Track.E=1200) and
+    (Abs(SizeTrack^.Track.Step-0.01)<1E-12) and (string(SizeTrack^.ZeroDisplay)='自動'),
+    'Pixel pen size must offer Auto and range up to 1200 px in 0.01 px steps');
   Check((Tracks[9]^.Value=0) and (Tracks[9]^.Step=1),'Movement speed must follow writing speed by default');
+  Check((LetterGapTrack<>nil) and (LineGapTrack<>nil) and (LetterGapTrack^.Value=0) and
+    (LineGapTrack^.Value=0) and (LetterGapTrack^.E=400) and (LineGapTrack^.E=500),
+    'Spacing tracks must default to Auto and expose their percent ranges');
   Check(Assigned(Button^.Callback2),'Settings callback missing');
   Check(PenItem^.Value=2,'Existing fountain default ID must stay 2'); Choice:=Pointer(PenItem^.List);
   for I:=0 to 5 do begin
@@ -722,6 +741,34 @@ begin
   Writeln('PASS white, mixed RGB and black host ink colors override detailed settings');
 end;
 
+procedure TestHostSpacing;
+var S,Expected: TWritingSettings; Legacy,Frame,Reference: TWritingPixels; Vertical: Boolean;
+begin
+  SizeFrame(640,500);
+  S:=DefaultWritingSettings; S.Text:='二三'+sLineBreak+'三二'; S.ShowPen:=False;
+  S.LetterGap:=0.2375; S.LineGap:=0.524;
+  for Vertical:=False to True do
+  begin
+    S.Vertical:=Vertical; Configure(S); Legacy:=Render(100);
+    Renderer.Render(nil,640,500,100,S,Reference);
+    Check(Same(Legacy,Reference),'Automatic spacing must preserve the saved detail values');
+    LetterGapTrack^.Value:=100;
+    Expected:=S; Expected.LetterGap:=0; Frame:=Render(100);
+    Renderer.Render(nil,640,500,100,Expected,Reference);
+    Check(Same(Frame,Reference) and not Same(Legacy,Frame),'100% letter spacing must override the saved gap');
+    LineGapTrack^.Value:=176.25;
+    Expected.LineGap:=0.7625; Frame:=Render(100);
+    Renderer.Render(nil,640,500,100,Expected,Reference);
+    Check(Same(Frame,Reference),'Host line spacing must apply independently in both writing directions');
+    LineGapTrack^.Value:=100; Expected.LineGap:=0; Frame:=Render(100);
+    Renderer.Render(nil,640,500,100,Expected,Reference);
+    Check(Same(Frame,Reference),'100% line spacing must remove additional spacing');
+    LetterGapTrack^.Value:=0; LineGapTrack^.Value:=0;
+    Check(Same(Legacy,Render(100)),'Returning to Auto must restore both saved spacing values');
+  end;
+  Writeln('PASS AviUtl2 spacing overrides, horizontal and vertical layout, and legacy Auto fallback');
+end;
+
 procedure TestProduction;
 var S: TWritingSettings; A,B,Final,Previous: TWritingPixels; Duration,D2: Double;
   I,J,Count: Integer; Watch: TStopwatch;
@@ -784,7 +831,8 @@ begin
   if string(Item)='ペン角度' then Result:=PAnsiChar(UIValues[4]);
   if string(Item)='光源X' then Result:=PAnsiChar(UIValues[5]);
   if string(Item)='光源Y' then Result:=PAnsiChar(UIValues[6]);
-  if string(Item)='ペンサイズ' then Result:=PAnsiChar(UIValues[7]);
+  if string(Item)='ペンサイズ (px)' then Result:=PAnsiChar(UIValues[7]);
+  if string(Item)='ペンサイズ' then Result:=PAnsiChar(UIValues[11]);
   if string(Item)='文字色' then Result:=PAnsiChar(UIValues[8]);
   if string(Item)='手の表示' then Result:=PAnsiChar(UIValues[10]);
 end;
@@ -802,7 +850,8 @@ begin
   if string(Item)='ペン角度' then begin UIValues[4]:=UTF8String(Value); Result:=True end;
   if string(Item)='光源X' then begin UIValues[5]:=UTF8String(Value); Result:=True end;
   if string(Item)='光源Y' then begin UIValues[6]:=UTF8String(Value); Result:=True end;
-  if string(Item)='ペンサイズ' then begin UIValues[7]:=UTF8String(Value); Result:=True end;
+  if string(Item)='ペンサイズ (px)' then begin UIValues[7]:=UTF8String(Value); Result:=True end;
+  if string(Item)='ペンサイズ' then begin UIValues[11]:=UTF8String(Value); Result:=True end;
   if string(Item)='手の表示' then begin UIValues[10]:=UTF8String(Value); Result:=True end;
   if string(Item)='文字色' then begin UIValues[8]:=UTF8String(Value);
     Color:=StrToIntDef('$'+string(UIValues[8]),$FFFFFF); InkColorItem^.R:=Byte(Color shr 16);
@@ -826,16 +875,20 @@ begin
   if string(Name)='TPageControl' then PageHandle:=Wnd;
   if (string(Name)='TComboBox') and (SendMessage(Wnd,CB_GETCOUNT,0,0)=6) then PenHandle:=Wnd;
   if (string(Name)='TComboBox') and (SendMessage(Wnd,CB_GETCOUNT,0,0)=3) then HandHandle:=Wnd;
-  if (string(Name)='TSpinEdit') and (string(Text)='35') then AngleHandle:=Wnd;
-  if (string(Name)='TSpinEdit') and (string(Text)='315') then MoveSpeedHandle:=Wnd;
-  if (string(Name)='TSpinEdit') and (string(Text)='-100') then LightXHandle:=Wnd;
-  if (string(Name)='TSpinEdit') and (string(Text)='-140') then LightYHandle:=Wnd;
-  if string(Name)='TNumberBox' then PenSizeHandle:=Wnd;
+  if string(Name)='TWritingValueSlider' then
+  begin
+    if string(Text)='角度（°）' then AngleHandle:=Wnd;
+    if string(Text)='ペンの移動速度（px / 秒）' then MoveSpeedHandle:=Wnd;
+    if string(Text)='光源X' then LightXHandle:=Wnd;
+    if string(Text)='光源Y' then LightYHandle:=Wnd;
+    if string(Text)='ペン（px）' then PenSizeHandle:=Wnd;
+  end;
   if (string(Name)='TButton') and ((string(Text)='適用して閉じる') or (string(Text)='キャンセル') or
     (string(Text)='元に戻す') or (string(Text)='やり直す')) then ApplyHandle:=Wnd;
   if ((string(Name)='TListBox') or (string(Name)='TWritingStrokeListBox')) and
     (GetWindowLong(Wnd,GWL_STYLE) and LBS_OWNERDRAWFIXED<>0) then
   begin
+    if string(Name)='TListBox' then EditingCharacterList:=Wnd;
     if GetParent(Wnd)<>0 then
     begin
       // 右ペインのリストは文字一覧より広い。HWNDはこの専用テストフォームのものだけ。
@@ -877,6 +930,12 @@ begin
   SendMessage(Target,WM_KEYDOWN,Key,0);
   if RepeatDown then SendMessage(Target,WM_KEYDOWN,Key,1 shl 30);
   SendMessage(Target,WM_KEYUP,Key,0);
+end;
+
+procedure SetSliderPosition(Slider: HWND; Position: Integer);
+begin
+  SendMessage(Slider,TBM_SETPOS,1,Position);
+  SendMessage(GetParent(Slider),WM_HSCROLL,SB_THUMBPOSITION,LPARAM(Slider));
 end;
 
 procedure CtrlKey(Key: Word);
@@ -925,19 +984,30 @@ begin
 end;
 
 procedure CheckRetainedFrame(Surface: HWND; const Description: string);
-var DC: HDC; Before: COLORREF; I: Integer;
+var DC: HDC; Before: array[0..3] of COLORREF; Probes: array[0..3] of TPoint;
+  R: TRect; I,J: Integer; HasBackground: Boolean;
 begin
   Check(Surface<>0,Description+': missing independent paint surface');
   RedrawWindow(Surface,nil,0,RDW_INVALIDATE or RDW_UPDATENOW);
+  GetClientRect(Surface,R);
+  Probes[0]:=Point(8,8); Probes[1]:=Point(R.Right-9,8);
+  Probes[2]:=Point(8,R.Bottom-9); Probes[3]:=Point(R.Right-9,R.Bottom-9);
   DC:=GetDC(Surface);
   try
-    Before:=GetPixel(DC,8,8);
-    Check(Before=RGB(0,0,0),Description+': contrasting animation background is missing');
+    HasBackground:=False;
+    for J:=Low(Probes) to High(Probes) do
+    begin
+      Before[J]:=GetPixel(DC,Probes[J].X,Probes[J].Y);
+      HasBackground:=HasBackground or (Before[J]=RGB(0,0,0));
+    end;
+    // 大きな筆記具や手が隅に入ることがあるため、背景色を四隅で確認する。
+    Check(HasBackground,Description+': contrasting animation background is missing');
     // 背景消去と次のWM_PAINTの間にも、表示済みフレームが消えないことを検査する。
     for I:=1 to 20 do
     begin
       Check(SendMessage(Surface,WM_ERASEBKGND,WPARAM(DC),0)=1,Description+': erase was not handled');
-      Check(GetPixel(DC,8,8)=Before,Description+': frame blanked before the next paint');
+      for J:=Low(Probes) to High(Probes) do
+        Check(GetPixel(DC,Probes[J].X,Probes[J].Y)=Before[J],Description+': frame blanked before the next paint');
     end;
   finally ReleaseDC(Surface,DC) end;
 end;
@@ -971,21 +1041,14 @@ begin
           SendMessage(HandHandle,CB_SETCURSEL,Ord(whLeft),0);
           SendMessage(GetParent(HandHandle),WM_COMMAND,
             (GetDlgCtrlID(HandHandle) and $FFFF) or (CBN_SELCHANGE shl 16),LPARAM(HandHandle));
-          SendMessage(MoveSpeedHandle,WM_SETTEXT,0,LPARAM(PChar('720')));
-          SendMessage(GetParent(MoveSpeedHandle),WM_COMMAND,
-            (GetDlgCtrlID(MoveSpeedHandle) and $FFFF) or (EN_CHANGE shl 16),LPARAM(MoveSpeedHandle));
-          SendMessage(AngleHandle,WM_SETTEXT,0,LPARAM(PChar('-20')));
-          SendMessage(GetParent(AngleHandle),WM_COMMAND,
-            (GetDlgCtrlID(AngleHandle) and $FFFF) or (EN_CHANGE shl 16),LPARAM(AngleHandle));
+          SetSliderPosition(MoveSpeedHandle,720);
+          SetSliderPosition(AngleHandle,-200);
           Check((LightXHandle<>0) and (LightYHandle<>0),'Missing light XY controls');
-          SendMessage(LightXHandle,WM_SETTEXT,0,LPARAM(PChar('180')));
-          SendMessage(GetParent(LightXHandle),WM_COMMAND,(GetDlgCtrlID(LightXHandle) and $FFFF) or (EN_CHANGE shl 16),LPARAM(LightXHandle));
-          SendMessage(LightYHandle,WM_SETTEXT,0,LPARAM(PChar('160')));
-          SendMessage(GetParent(LightYHandle),WM_COMMAND,(GetDlgCtrlID(LightYHandle) and $FFFF) or (EN_CHANGE shl 16),LPARAM(LightYHandle));
+          SetSliderPosition(LightXHandle,180);
+          SetSliderPosition(LightYHandle,160);
           Check(PenSizeHandle<>0,'Missing fractional pen size control');
-          SendMessage(PenSizeHandle,WM_SETTEXT,0,LPARAM(PChar('150.25')));
-          SendMessage(GetParent(PenSizeHandle),WM_COMMAND,(GetDlgCtrlID(PenSizeHandle) and $FFFF) or (EN_CHANGE shl 16),LPARAM(PenSizeHandle));
-          SendMessage(PenSizeHandle,WM_KEYDOWN,VK_UP,0);
+          SetSliderPosition(PenSizeHandle,65025);
+          PressKey(PenSizeHandle,VK_RIGHT);
         end;
         UIStage:=1;
       end;
@@ -1054,10 +1117,11 @@ begin
   DialogInitialPenChoice:=2;
   if UILayoutOnly and (Mode>0) then begin S.ShowPen:=False; DialogInitialPenChoice:=5 end;
   Configure(S);
-  S.LightX:=-100.25; S.LightY:=-140.25; S.PenSize:=1.00005; Configure(S);
+  S.LightX:=-100.25; S.LightY:=-140.25; S.PenSizePx:=160.005; S.LegacyPenSize:=1.00005; Configure(S);
   UIValues[0]:=UTF8String(DetailBacking); UIValues[1]:=UTF8String(EncodeHostText(TextBacking));
   UIValues[2]:='万年筆'; UIValues[3]:='240.25,480,1'; UIValues[4]:='35.25,70,1'; FillChar(Edit,SizeOf(Edit),0);
-  UIValues[5]:='-100.25,180,1'; UIValues[6]:='-140.25,160,1'; UIValues[7]:='100.005,200,1';
+  UIValues[5]:='-100.25,180,1'; UIValues[6]:='-140.25,160,1'; UIValues[7]:='160.005,400,1';
+  UIValues[11]:='100.005,200,1';
   UIValues[8]:=UTF8String(IntToHex(S.InkColor,6));
   UIValues[9]:='315.25,600,1';
   UIValues[10]:=UTF8String(AW_HAND_NAMES[whRight]);
@@ -1080,11 +1144,12 @@ begin
   Check(TextBacking='自'+sLineBreak+'本文\nの更新','Host memo did not decode the edited alias value');
   Check(string(UIValues[2])=string(AW_PEN_NAMES[AW_PEN_ORDER[DialogPenChoice]]),'UI pen not sent to host');
   Check(string(UIValues[3])='240.25,480,1','Unedited animated fractional speed was overwritten');
+  Check(string(UIValues[11])='100.005,200,1','Legacy animated pen size was overwritten');
   if not ChangeAngleInDialog then begin
     Check(string(UIValues[9])='315.25,600,1','Unedited animated movement speed was overwritten');
     Check(string(UIValues[4])='35.25,70,1','Unedited animated fractional angle was overwritten');
     Check((string(UIValues[5])='-100.25,180,1') and (string(UIValues[6])='-140.25,160,1'),'Unedited light animation was overwritten');
-    Check(string(UIValues[7])='100.005,200,1','Unedited fractional pen size animation was overwritten');
+    Check(string(UIValues[7])='160.005,400,1','Unedited fractional pixel size animation was overwritten');
   end
   else begin
     Check(string(UIValues[9])='720','Edited movement speed not sent to its own host track');
@@ -1092,7 +1157,7 @@ begin
     R:=DefaultWritingSettings; ReadSettingsJSON(string(UIValues[0]),R);
     Check(R.PenAngle=-20,'Changed angle missing from detailed settings');
     Check((string(UIValues[5])='180') and (string(UIValues[6])='160') and (R.LightX=180) and (R.LightY=160),'Light XY not sent to host and details');
-    Check((Abs(R.PenSize-1.5026)<1E-10) and (string(UIValues[7])='150.26'),'Pen size 0.01 step not sent to host and details');
+    Check((Abs(R.PenSizePx-650.26)<1E-10) and (string(UIValues[7])='650.26'),'Pixel pen size 0.01 step not sent to host and details');
   end;
   end;
   ChangeAngleInDialog:=False;
@@ -1125,7 +1190,37 @@ begin
   end;
 end;
 
-procedure CheckNativeTrace;
+type
+  TTraceButtonLookup = record
+    Caption: PChar;
+    Handle: HWND;
+  end;
+  PTraceButtonLookup = ^TTraceButtonLookup;
+
+function FindTraceButton(Wnd: HWND; Param: LPARAM): BOOL; stdcall;
+var Text: array[0..63] of Char; Lookup: PTraceButtonLookup;
+begin
+  Lookup:=PTraceButtonLookup(Param);
+  GetWindowText(Wnd,Text,Length(Text));
+  if StrComp(Text,Lookup.Caption)=0 then Lookup.Handle:=Wnd;
+  Result:=Lookup.Handle=0;
+end;
+
+procedure ClickTraceButton(Parent: HWND; const Caption: string; FocusButton: Boolean=False);
+var Lookup: TTraceButtonLookup;
+begin
+  Lookup.Caption:=PChar(Caption); Lookup.Handle:=0;
+  EnumChildWindows(Parent,@FindTraceButton,LPARAM(@Lookup));
+  Check(Lookup.Handle<>0,'Trace button missing: '+Caption);
+  if FocusButton then
+  begin
+    Winapi.Windows.SetFocus(Lookup.Handle);
+    Check(GetFocus=Lookup.Handle,'The trace button must have focus before the click');
+  end;
+  SendMessage(Lookup.Handle,BM_CLICK,0,0);
+end;
+
+procedure CheckNativeTrace(VerticalFirst: Boolean=True);
 var Glyph: TWritingGlyph; Warning: string;
 begin
   Glyph:=TWritingGlyph.Create;
@@ -1134,10 +1229,10 @@ begin
     Glyph.Width:=EditingGlyphWidth; Glyph.Height:=EditingGlyphHeight;
     Check(LoadGlyphLearning(Glyph,Warning) and (Warning=''),'Trace did not persist through the learning API');
     Check(Length(Glyph.Strokes)=2,'Trace did not replace the original strokes');
-    with Glyph.Strokes[0] do
-      Check(Points[0].Y-Points[High(Points)].Y>Glyph.Height/2,'Trace lost upward direction of the first stroke');
-    with Glyph.Strokes[1] do
-      Check(Points[0].X-Points[High(Points)].X>Glyph.Width/2,'Trace lost leftward direction of the second stroke');
+    with Glyph.Strokes[Ord(not VerticalFirst)] do
+      Check(Points[0].Y-Points[High(Points)].Y>Glyph.Height/2,'Trace lost direction or order of the upward stroke');
+    with Glyph.Strokes[Ord(VerticalFirst)] do
+      Check(Points[0].X-Points[High(Points)].X>Glyph.Width/2,'Trace lost direction or order of the leftward stroke');
   finally Glyph.Free end;
 end;
 
@@ -1222,7 +1317,21 @@ begin
 end;
 
 procedure EditingTick(Wnd: HWND; Msg: UINT; Event: UINT_PTR; Time: DWORD); stdcall;
-var Header: TNMHdr; R: TRect; Scale,X,Y: Double; Menu: HMENU; Position: LPARAM;
+var Header: TNMHdr; R: TRect; Scale,X,Y: Double; Menu: HMENU; Position: LPARAM; Prompt: HWND;
+  procedure ClickTab(Index: Integer);
+  var TabRect: TRect; TabPoint: LPARAM;
+  begin
+    Check(SendMessage(PageHandle,TCM_GETITEMRECT,Index,LPARAM(@TabRect))<>0,'Cannot locate a settings tab');
+    TabPoint:=((TabRect.Left+TabRect.Right) div 2) or (((TabRect.Top+TabRect.Bottom) div 2) shl 16);
+    PostMessage(PageHandle,WM_LBUTTONDOWN,MK_LBUTTON,TabPoint);
+    PostMessage(PageHandle,WM_LBUTTONUP,0,TabPoint);
+  end;
+  procedure SelectCharacter(Index: Integer);
+  begin
+    SendMessage(EditingCharacterList,LB_SETCURSEL,Index,0);
+    SendMessage(GetParent(EditingCharacterList),WM_COMMAND,
+      (GetDlgCtrlID(EditingCharacterList) and $FFFF) or (LBN_SELCHANGE shl 16),LPARAM(EditingCharacterList));
+  end;
 begin
   Inc(EditingTicks);
   try
@@ -1230,6 +1339,43 @@ begin
     if EditingTicks>50 then raise Exception.Create('Native editing test timed out');
     if DialogHandle=0 then Exit;
     case EditingStage of
+      50: begin
+        UIStage:=0; EnumChildWindows(DialogHandle,@FindUIChild,0);
+        if CloseCase=0 then
+        begin
+          SendMessage(MemoHandle,WM_SETTEXT,0,LPARAM(PChar('十一七')));
+          EditingStage:=52;
+          PostMessage(DialogHandle,WM_SYSCOMMAND,SC_CLOSE,0);
+        end else begin
+          SendMessage(PageHandle,TCM_SETCURSEL,1,0);
+          FillChar(Header,SizeOf(Header),0); Header.hwndFrom:=PageHandle; Header.code:=TCN_SELCHANGE;
+          SendMessage(GetParent(PageHandle),WM_NOTIFY,0,LPARAM(@Header)); EditingStage:=51;
+        end;
+      end;
+      51: begin
+        UIStage:=3; EnumChildWindows(DialogHandle,@FindUIChild,0);
+        Check(EditorSurface<>0,'Trace canvas missing');
+        PressKey(EditorSurface,VK_F2);
+        if CloseCase=4 then
+        begin
+          SendMessage(EditorSurface,WM_LBUTTONDOWN,MK_LBUTTON,120 or (120 shl 16));
+          Check(GetCapture=EditorSurface,'The unfinished gesture must hold mouse capture');
+        end else begin
+          DrawNativeTrace(TraceGuides[0]); DrawNativeTrace(TraceGuides[1]);
+          if CloseCase in [1,5] then
+          begin
+            ClickTraceButton(DialogHandle,'なぞりを確定',True);
+            if CloseCase=1 then
+            begin
+              CheckNativeTrace;
+              Check(GetFocus=EditorSurface,'Focus must return to the editor when the trace button disappears');
+            end else TDirectory.Delete(EditingFile,False);
+          end;
+        end;
+        EditingStage:=52;
+        PostMessage(DialogHandle,WM_SYSCOMMAND,SC_CLOSE,0);
+      end;
+      52: raise Exception.CreateFmt('Settings stayed open in close case %d',[CloseCase]);
       0,40: begin
         UIStage:=0; EnumChildWindows(DialogHandle,@FindUIChild,0);
         SendMessage(PageHandle,TCM_SETCURSEL,1,0);
@@ -1350,7 +1496,7 @@ begin
       end;
       41: begin
         UIStage:=3; EnumChildWindows(DialogHandle,@FindUIChild,0);
-        Check((EditorSurface<>0) and (EditingStrokeList<>0),'Trace editor controls missing');
+        Check((EditorSurface<>0) and (EditingStrokeList<>0) and (EditingCharacterList<>0),'Trace editor controls missing');
         EditingStage:=42; PostContext(EditorSurface,Point(30,30));
       end;
       42: begin
@@ -1386,13 +1532,45 @@ begin
         CheckNativeTrace;
         CtrlKey(Ord('Z'));
         Check(not TFile.Exists(EditingFile),'Undo after right-click commit left learning on disk');
-        KillTimer(0,EditingTimer); EditingTimer:=0; EditingStage:=45; PostMessage(DialogHandle,WM_CLOSE,0,0);
+        PressKey(EditorSurface,VK_F2);
+        DrawNativeTrace(TraceGuides[0]); DrawNativeTrace(TraceGuides[1]);
+        ClickTraceButton(DialogHandle,'なぞりを確定'); CheckNativeTrace;
+        SetFocus(EditorSurface); CtrlKey(Ord('Z'));
+        Check(not TFile.Exists(EditingFile),'Undo after the trace button left learning on disk');
+        PressKey(EditorSurface,VK_F2);
+        DrawNativeTrace(TraceGuides[0]); DrawNativeTrace(TraceGuides[1]);
+        EditingStage:=45; ClickTab(0);
       end;
+      45: begin
+        Check(SendMessage(PageHandle,TCM_GETCURSEL,0,0)=0,'Preview must open without asking to save the trace');
+        CheckNativeTrace;
+        EditingStage:=46; ClickTab(1);
+      end;
+      46: begin
+        Check(SendMessage(PageHandle,TCM_GETCURSEL,0,0)=1,'Cannot return to the trace editor');
+        SetFocus(EditorSurface); CtrlKey(Ord('Z'));
+        Check(not TFile.Exists(EditingFile),'Undo after switching tabs did not restore the original learning');
+        PressKey(EditorSurface,VK_F2);
+        DrawNativeTrace(TraceGuides[0]); DrawNativeTrace(TraceGuides[1]);
+        SelectCharacter(1);
+        CheckNativeTrace;
+        SelectCharacter(0);
+        PressKey(EditorSurface,VK_F2);
+        DrawNativeTrace(TraceGuides[1]); DrawNativeTrace(TraceGuides[0]);
+        EditingStage:=47; PostMessage(DialogHandle,WM_CLOSE,0,0);
+      end;
+      47: raise Exception.Create('Settings must close without asking to save the trace');
     end;
   except
     on E: Exception do
     begin
       EditingError:=Format('stage %d: %s',[EditingStage,E.Message]); EndMenu; KillTimer(0,EditingTimer); EditingTimer:=0;
+      if (EditingStage in [45..47]) or UICloseOnly then
+      begin
+        Prompt:=GetActiveWindow;
+        if (Prompt<>0) and (Prompt<>DialogHandle) then PostMessage(Prompt,WM_CLOSE,0,0);
+        PostMessage(DialogHandle,WM_KEYDOWN,VK_ESCAPE,0);
+      end;
       if GetCapture<>0 then SendMessage(GetCapture,WM_RBUTTONUP,0,0);
       if DialogHandle<>0 then SetWindowPos(DialogHandle,HWND_NOTOPMOST,0,0,0,0,SWP_NOMOVE or SWP_NOSIZE or SWP_NOACTIVATE);
       if DialogHandle<>0 then PostMessage(DialogHandle,WM_CLOSE,0,0);
@@ -1468,22 +1646,22 @@ procedure TestNativeStrokeTracing;
 const Fonts: array[0..2] of string = ('ＭＳ ゴシック','游明朝','メイリオ');
 var S: TWritingSettings; Engine: TWritingFontEngine; Glyph: TWritingGlyph;
   Edit: TEDIT_SECTION; Stroke: TStroke; P,Top,Bottom,Left,Right: TPointF;
-  FontName,Folder,Candidate: string; HadFolder: Boolean;
+  FontName,Folder,Candidate: string; HadFolder,FaultDirectory: Boolean; Mode: Integer;
 begin
-  S:=DefaultWritingSettings; S.Text:='十'; Engine:=TWritingFontEngine.Create;
-  Folder:=''; HadFolder:=True; EditingFile:='';
+  S:=DefaultWritingSettings; S.Text:='十一'; Engine:=TWritingFontEngine.Create;
+  Folder:=''; HadFolder:=True; EditingFile:=''; FaultDirectory:=False;
   try
     for FontName in Fonts do
     begin
-      S.FontName:=FontName; Engine.Configure(S); Glyph:=Engine.Glyph(S.Text);
+      S.FontName:=FontName; Engine.Configure(S); Glyph:=Engine.Glyph('十');
       if Glyph.Missing or (Length(Glyph.Strokes)=0) then Continue;
       Folder:=TPath.Combine(TPath.Combine(LearningDirectory,'Fonts'),Engine.FontID);
       Candidate:=TPath.Combine(Folder,'5341.json');
-      if TFile.Exists(Candidate) then Continue;
+      if TFile.Exists(Candidate) or TDirectory.Exists(Candidate) then Continue;
       EditingFile:=Candidate; HadFolder:=TDirectory.Exists(Folder); Break;
     end;
     Check(EditingFile<>'','No unlearned native tracing fixture');
-    EditingFontID:=Glyph.FontID; EditingCharacter:=S.Text; EditingInitialCount:=Length(Glyph.Strokes);
+    EditingFontID:=Glyph.FontID; EditingCharacter:='十'; EditingInitialCount:=Length(Glyph.Strokes);
     EditingGlyphWidth:=Glyph.Width; EditingGlyphHeight:=Glyph.Height;
     Top:=PointF(0,Glyph.Height); Bottom:=PointF(0,-1); Left:=PointF(Glyph.Width,0); Right:=PointF(-1,0);
     for Stroke in Glyph.Strokes do for P in Stroke.Points do
@@ -1495,20 +1673,45 @@ begin
     end;
     TraceGuides[0]:=[Bottom+PointF(5,0),PointF((Bottom.X+Top.X)/2+5,(Bottom.Y+Top.Y)/2),Top+PointF(5,0)];
     TraceGuides[1]:=[Right+PointF(0,4),PointF((Right.X+Left.X)/2,(Right.Y+Left.Y)/2+4),Left+PointF(0,4)];
-    Configure(S); UIValues[0]:=UTF8String(DetailBacking); UIValues[1]:=UTF8String(TextBacking);
-    UIValues[2]:='万年筆'; UIValues[3]:='240'; UIValues[4]:='35'; UIValues[5]:='-100'; UIValues[6]:='-100';
-    UIValues[7]:='100'; UIValues[9]:='0'; Edit:=Default(TEDIT_SECTION);
-    Edit.GetObjectItemValue:=UIGet; Edit.SetObjectItemValue:=UISet;
-    DialogHandle:=0; PreviewSurface:=0; EditorSurface:=0; EditingStrokeList:=0;
-    EditingStage:=40; EditingTicks:=0; EditingError:='';
-    EditingTimer:=SetTimer(0,0,250,@EditingTick); Check(EditingTimer<>0,'Cannot start native trace timer');
-    try Button^.Callback2(@Edit,Pointer(1234),'自動筆記:2','設定')
-    finally if EditingTimer<>0 then KillTimer(0,EditingTimer) end;
-    Check(EditingError='','Native tracing failure: '+EditingError);
-    Check(EditingStage=45,'Native tracing test did not finish');
-    Writeln('PASS native trace context menu and F2, offset drags, cancel, learning and undo/redo');
+    for Mode:=0 to 5 do
+    begin
+      CloseCase:=Mode;
+      if UICloseOnly and (CloseCase in [3,5]) then
+      begin
+        Check(not TFile.Exists(EditingFile) and not TDirectory.Exists(EditingFile),'Fault fixture must be unused');
+        TDirectory.CreateDirectory(EditingFile); FaultDirectory:=True;
+      end;
+      Edit:=Default(TEDIT_SECTION); Edit.GetObjectItemValue:=UIGet; Edit.SetObjectItemValue:=UISet;
+      Configure(S); UIValues[0]:=UTF8String(DetailBacking); UIValues[1]:=UTF8String(TextBacking);
+      UIValues[2]:='万年筆'; UIValues[3]:='240'; UIValues[4]:='35'; UIValues[5]:='-100'; UIValues[6]:='-100';
+      UIValues[7]:='100'; UIValues[9]:='0';
+      DialogHandle:=0; PreviewSurface:=0; EditorSurface:=0; EditingStrokeList:=0; EditingCharacterList:=0;
+      EditingStage:=40; if UICloseOnly then EditingStage:=50;
+      EditingTicks:=0; EditingError:='';
+      EditingTimer:=SetTimer(0,0,250,@EditingTick); Check(EditingTimer<>0,'Cannot start native trace timer');
+      try Button^.Callback2(@Edit,Pointer(1234),'自動筆記:2','設定')
+      finally if EditingTimer<>0 then KillTimer(0,EditingTimer) end;
+      Check(EditingError='','Native tracing failure: '+EditingError);
+      if not UICloseOnly then
+      begin
+        Check(EditingStage=47,'Native tracing test did not finish');
+        CheckNativeTrace(False);
+        Writeln('PASS native tracing, explicit save, autosave on tab switch, character switch and close, and undo/redo');
+        Break;
+      end;
+      Check((EditingStage=52) and not IsWindow(DialogHandle),'The settings window did not close');
+      Check(GetCapture=0,'Closing settings left mouse capture active');
+      case CloseCase of
+        0: Check(string(UIValues[1])='十一七','Closing must apply the pending text without waiting for the preview');
+        1,2,5: begin CheckNativeTrace; TFile.Delete(EditingFile) end;
+        3: begin TDirectory.Delete(EditingFile,False); FaultDirectory:=False end;
+        4: Check(not TFile.Exists(EditingFile),'Closing during an unfinished gesture created learning');
+      end;
+      Writeln('PASS settings close case ',CloseCase);
+    end;
   finally
     Engine.Free;
+    if FaultDirectory and TDirectory.Exists(EditingFile) then TDirectory.Delete(EditingFile,False);
     if (EditingFile<>'') and TFile.Exists(EditingFile) then TFile.Delete(EditingFile);
     if (EditingFile<>'') and not HadFolder and TDirectory.Exists(Folder) and (Length(TDirectory.GetFiles(Folder))=0) then
       TDirectory.Delete(Folder,False);
@@ -1674,7 +1877,8 @@ begin
     if ParamCount<2 then raise Exception.Create('Usage: AutoWriting_Tests.exe plugin.auf2 output-directory');
     OutputDirectory:=ExpandFileName(ParamStr(2)); ForceDirectories(OutputDirectory);
     UILayoutOnly:=(ParamCount>=3) and (ParamStr(3)='--layout-only');
-    if not UILayoutOnly and not ((ParamCount>=3) and ((ParamStr(3)='--glyph-samples') or (ParamStr(3)='--demo-only'))) then
+    UICloseOnly:=(ParamCount>=3) and (ParamStr(3)='--close-only');
+    if not (UILayoutOnly or UICloseOnly) and not ((ParamCount>=3) and ((ParamStr(3)='--glyph-samples') or (ParamStr(3)='--demo-only'))) then
     begin
       TestSettingsAndLearning; TestStrokeEditing; TestEditingVertices; TestEditRegressions(Check);
       TestTraceSnapping(Check); TestOverlappingReveal; TestSelectedStrokeOperations; TestBranchAbsorption; TestFontCacheAndLayout;
@@ -1695,14 +1899,16 @@ begin
     Video.GetImageData:=GetImage; Video.SetImageData:=SetImage; Video.UserData:=Session;
     PenTests.Check:=Check; PenTests.Configure:=Configure; PenTests.Render:=Render; PenTests.SizeFrame:=SizeFrame;
     PenTests.SavePNG:=SavePNG; PenTests.Renderer:=Renderer; PenTests.PenSizeTrack:=Tracks[8];
+    PenTests.LegacyPenSizeTrack:=LegacyPenSizeTrack;
     PenTests.DetailsItem:=DetailsItem;
     PenTests.PenItem:=PenItem;
     PenTests.HandItem:=HandItem;
     if (ParamCount>=3) and (ParamStr(3)='--glyph-samples') then RenderGlyphSamples
     else if (ParamCount>=3) and (ParamStr(3)='--demo-only') then RenderDemo
     else if UILayoutOnly then TestSettingsDialog
+    else if UICloseOnly then TestNativeStrokeTracing
     else begin
-      TestFinalFont; TestPenRendering(PenTests); TestHostMemoText; TestHostInkColor; TestProduction;
+      TestFinalFont; TestPenRendering(PenTests); TestHostMemoText; TestHostInkColor; TestHostSpacing; TestProduction;
       Video.UserData:=Session; TestStrokeReferences(PenTests,OutputDirectory);
       if not ((ParamCount>=3) and (ParamStr(3)='--no-ui')) then
       begin TestSettingsDialog; TestNativeStrokeEditing; TestNativeBranchJoin; TestNativeStrokeTracing end;

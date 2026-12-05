@@ -12,7 +12,10 @@ const
   AW_EM = 128;
   AW_MAX_TEXT = 4096;
   AW_MAX_PIXELS = 16777216;
-  AW_VERSION = '1.0.0';
+  AW_VERSION = '1.0.1';
+  AW_PEN_SIZE_DEFAULT_PX = 160;
+  AW_PEN_SIZE_MAX_PX = 1200;
+  AW_PEN_SIZE_STEP_PX = 0.01;
 
 type
   // 既存4種の保存番号0..3を変えず、新しい種類を末尾に追加する。
@@ -26,7 +29,9 @@ type
     LetterGap, LineGap: Double;
     Ratios: array[TCharacterKind] of Double;
     InkColor: Cardinal;
-    PenSize, PenAngle, LiftHeight, LightX, LightY: Double;
+    PenSizePx: Double; // 拡大率100%での全長。0は旧設定または標準の長さを使う。
+    LegacyPenSize: Double; // 旧設定の倍率。0は旧設定なし。
+    PenAngle, LiftHeight, LightX, LightY: Double;
     X, Y, Scale, Transparency, Speed: Double;
     MoveSpeed: Double; // 文字間移動の px/秒。0はSpeedに連動する。
     Pen: TPenKind;
@@ -113,7 +118,7 @@ begin
   Result.Ratios[ckKanji]:=1; Result.Ratios[ckHiragana]:=0.9;
   Result.Ratios[ckKatakana]:=0.95; Result.Ratios[ckNumber]:=0.9;
   Result.Ratios[ckLatin]:=1; Result.Ratios[ckSymbol]:=1;
-  Result.InkColor:=$FFFFFF; Result.PenSize:=1; Result.PenAngle:=35;
+  Result.InkColor:=$FFFFFF; Result.PenAngle:=35;
   Result.LiftHeight:=16; Result.LightX:=-100; Result.LightY:=-100; Result.Scale:=100; Result.Speed:=240;
   Result.Pen:=pkFountain;
 end;
@@ -146,7 +151,9 @@ begin
     J.AddPair('vertical',TJSONBool.Create(S.Vertical)); J.AddPair('showPen',TJSONBool.Create(S.ShowPen));
     J.AddPair('letterGap',TJSONNumber.Create(S.LetterGap)); J.AddPair('lineGap',TJSONNumber.Create(S.LineGap));
     J.AddPair('ink',TJSONNumber.Create(Int64(S.InkColor)));
-    J.AddPair('penSize',TJSONNumber.Create(S.PenSize)); J.AddPair('penAngle',TJSONNumber.Create(S.PenAngle));
+    J.AddPair('penSizePx',TJSONNumber.Create(S.PenSizePx));
+    if S.LegacyPenSize>0 then J.AddPair('penSize',TJSONNumber.Create(S.LegacyPenSize));
+    J.AddPair('penAngle',TJSONNumber.Create(S.PenAngle));
     J.AddPair('lift',TJSONNumber.Create(S.LiftHeight));
     J.AddPair('lightX',TJSONNumber.Create(S.LightX)); J.AddPair('lightY',TJSONNumber.Create(S.LightY)); A:=TJSONArray.Create;
     for K:=Low(K) to High(K) do A.Add(S.Ratios[K]);
@@ -171,7 +178,9 @@ begin
     S.Vertical:=J.GetValue<Boolean>('vertical',S.Vertical); S.ShowPen:=J.GetValue<Boolean>('showPen',S.ShowPen);
     S.LetterGap:=Num('letterGap',S.LetterGap,-0.5,3); S.LineGap:=Num('lineGap',S.LineGap,0,4);
     S.InkColor:=Round(Num('ink',S.InkColor,0,$FFFFFF));
-    S.PenSize:=Num('penSize',S.PenSize,0.3,3); S.PenAngle:=Num('penAngle',S.PenAngle,-180,180);
+    S.PenSizePx:=Num('penSizePx',S.PenSizePx,0,AW_PEN_SIZE_MAX_PX);
+    S.LegacyPenSize:=Num('penSize',S.LegacyPenSize,0,3);
+    S.PenAngle:=Num('penAngle',S.PenAngle,-180,180);
     S.LiftHeight:=Num('lift',S.LiftHeight,0,80);
     S.LightX:=Num('lightX',S.LightX,-400,400); S.LightY:=Num('lightY',S.LightY,-400,400);
     A:=J.GetValue<TJSONArray>('ratios');

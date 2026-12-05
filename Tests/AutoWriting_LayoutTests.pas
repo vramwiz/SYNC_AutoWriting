@@ -10,13 +10,13 @@ procedure CheckWritingSettingsLayout(Form: HWND; Check: TPenCheck);
 
 implementation
 
-uses System.SysUtils, System.Types, Winapi.Messages;
+uses System.SysUtils, System.Types, Winapi.Messages, Winapi.CommCtrl;
 
 type
   PControls = ^TControls;
   TControls = record
     FontBox,Scroll,Size,PenSize,Speed,MoveSpeed,Angle,Lift,LightX,LightY,Bold,Italic,PenBox,HandBox,Colour: HWND;
-    CheckCount: Integer;
+    CheckCount,SliderCount: Integer;
   end;
 
 function FindControl(Wnd: HWND; Param: LPARAM): BOOL; stdcall;
@@ -30,16 +30,17 @@ begin
     if (string(ClassName)='TComboBox') and (SendMessage(Wnd,CB_GETCOUNT,0,0)=6) then C.PenBox:=Wnd;
     if (string(ClassName)='TComboBox') and (SendMessage(Wnd,CB_GETCOUNT,0,0)=3) then C.HandBox:=Wnd;
     if (string(ClassName)='TButton') and (string(Text)='文字色を選択') then C.Colour:=Wnd;
-    if string(ClassName)='TNumberBox' then C.PenSize:=Wnd;
-    if string(ClassName)='TSpinEdit' then
+    if string(ClassName)='TWritingValueSlider' then
     begin
-      if string(Text)='80' then C.Size:=Wnd;
-      if string(Text)='240' then C.Speed:=Wnd;
-      if string(Text)='315' then C.MoveSpeed:=Wnd;
-      if string(Text)='35' then C.Angle:=Wnd;
-      if string(Text)='16' then C.Lift:=Wnd;
-      if string(Text)='-100' then C.LightX:=Wnd;
-      if string(Text)='-140' then C.LightY:=Wnd;
+      Inc(C.SliderCount);
+      if string(Text)='基準サイズ' then C.Size:=Wnd;
+      if string(Text)='ペン（px）' then C.PenSize:=Wnd;
+      if string(Text)='ペン速度（px / 秒）' then C.Speed:=Wnd;
+      if string(Text)='ペンの移動速度（px / 秒）' then C.MoveSpeed:=Wnd;
+      if string(Text)='角度（°）' then C.Angle:=Wnd;
+      if string(Text)='持上げ高さ' then C.Lift:=Wnd;
+      if string(Text)='光源X' then C.LightX:=Wnd;
+      if string(Text)='光源Y' then C.LightY:=Wnd;
     end;
     if string(ClassName)='TCheckBox' then
     begin Inc(C.CheckCount); if string(Text)='太字' then C.Bold:=Wnd; if string(Text)='斜体' then C.Italic:=Wnd end;
@@ -47,7 +48,7 @@ begin
 end;
 
 procedure CheckWritingSettingsLayout(Form: HWND; Check: TPenCheck);
-var C: TControls; R,A,B: TRect; P: TPoint; Before,After: TScrollInfo; Text: array[0..127] of Char;
+var C: TControls; R,A,B: TRect; P: TPoint; Before,After: TScrollInfo;
   Index: Integer; Position: LPARAM;
   procedure SameRow(LeftControl,RightControl: HWND; const Name: string);
   begin
@@ -59,6 +60,7 @@ begin
   FillChar(C,SizeOf(C),0); EnumChildWindows(Form,@FindControl,LPARAM(@C));
   Check((C.FontBox<>0) and (C.Scroll<>0) and (C.Size<>0),'Font combo and settings scroll found');
   Check(C.CheckCount=2,'Only bold and italic checkboxes remain');
+  Check(C.SliderCount=14,'All 14 dedicated numerical settings use horizontal sliders');
   Check((C.PenBox<>0) and (C.HandBox<>0) and (C.Colour<>0),'Pen, hand and ink colour controls found');
   Check((C.Speed<>0) and (C.MoveSpeed<>0),'Both speed controls are visible');
   GetWindowRect(C.Speed,A); GetWindowRect(C.MoveSpeed,B);
@@ -85,7 +87,7 @@ begin
   SetFocus(C.Size); SendMessage(C.Size,WM_MOUSEWHEEL,WPARAM($FF880000),Position);
   After:=Before; GetScrollInfo(C.Scroll,SB_VERT,After);
   Check(After.nPos>Before.nPos,'Wheel scrolls over a focused parameter');
-  GetWindowText(C.Size,Text,Length(Text)); Check(string(Text)='80','Scrolling does not alter the focused parameter');
+  Check(SendMessage(C.Size,TBM_GETPOS,0,0)=80,'Scrolling does not alter the focused slider');
   SendMessage(C.Size,WM_MOUSEWHEEL,WPARAM($00780000),Position);
   GetScrollInfo(C.Scroll,SB_VERT,After); Check(After.nPos=Before.nPos,'Wheel returns to original position');
 end;

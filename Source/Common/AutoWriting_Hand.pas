@@ -25,12 +25,21 @@ type
       X,Y,Depth: Single;
       Color: TVec3;
     end;
+    TRasterFace = record
+      Triangle: THandTriangle;
+      Bounds: TRect;
+    end;
   private
     FVertices: TArray<TProjectedVertex>;
     FTriangles: TArray<THandTriangle>;
     FBounds, FBand: TRect;
     FSamples: TArray<TGripSamples>;
-    procedure RasterTriangle(const A,B,C: TProjectedVertex);
+    FFaces: TArray<TRasterFace>;
+    FBandOffsets, FBandFaces: TArray<Integer>;
+    FLightX, FLightY: Double;
+    FLeftHand: Boolean;
+    procedure IndexVisibleFaces;
+    procedure RasterTriangle(const A,B,C: TProjectedVertex; const Bounds: TRect);
   public
     // Tipは持ち上げ後のペン先。AxisX/Yは鏡映前のペン軸の単位ベクトル。
     // 投影と作業バッファはこのインスタンスが所有する。モデルは全インスタンスで読取専用に共有する。
@@ -142,16 +151,19 @@ var Mesh: THandMesh;
   I: Integer;
   Mirror,AnchorX,AnchorY,L,R,T,B: Double;
   Key: TVec3;
+  UpdateColors: Boolean;
 begin
   Mesh:=WritingGrip(LeftHand);
   FTriangles:=Mesh.Triangles;
+  UpdateColors:=(Length(FVertices)<>Length(Mesh.Vertices)) or (FLeftHand<>LeftHand) or
+    (FLightX<>LightX) or (FLightY<>LightY);
   SetLength(FVertices,Length(Mesh.Vertices));
   Mirror:=1;
   if LeftHand then Mirror:=-1;
   // 握る位置はペン軸に追従させ、手首と前腕の向きは画面の手前側に保つ。
   AnchorX:=Tip.X+Mirror*(GripAlong*AxisX-GripAcross*AxisY)*PenScale;
   AnchorY:=Tip.Y+(GripAlong*AxisY+GripAcross*AxisX)*PenScale;
-  Key:=Normalize(Vec(Mirror*LightX,LightY,200));
+  if UpdateColors then Key:=Normalize(Vec(Mirror*LightX,LightY,200));
   L:=W; T:=H; R:=0; B:=0;
   for I:=0 to High(FVertices) do
   begin
@@ -159,17 +171,56 @@ begin
     FVertices[I].X:=AnchorX+Mirror*V.Position.X*PenScale;
     FVertices[I].Y:=AnchorY+V.Position.Y*PenScale;
     FVertices[I].Depth:=V.Position.Z+GripRadius;
-    FVertices[I].Color:=SkinColor(V,Key);
+    if UpdateColors then FVertices[I].Color:=SkinColor(V,Key);
     L:=Min(L,FVertices[I].X); R:=Max(R,FVertices[I].X);
     T:=Min(T,FVertices[I].Y); B:=Max(B,FVertices[I].Y);
   end;
   FBounds:=Rect(EnsureRange(Floor(L),0,W),EnsureRange(Floor(T),0,H),
     EnsureRange(Ceil(R),0,W),EnsureRange(Ceil(B),0,H));
+  FLightX:=LightX; FLightY:=LightY; FLeftHand:=LeftHand;
+  if not FBounds.IsEmpty then IndexVisibleFaces;
 end;
 
-procedure TWritingHand.RasterTriangle(const A,B,C: TProjectedVertex);
+procedure TWritingHand.IndexVisibleFaces;
+var Triangle: THandTriangle; A,B,C: ^TProjectedVertex; Bounds: TRect;
+  L,T,R,Bottom: Single; FaceCount,BandCount,Face,Band: Integer;
+  Cursor: TArray<Integer>;
+begin
+  BandCount:=(FBounds.Bottom+AW_HAND_BAND_ROWS-1) div AW_HAND_BAND_ROWS;
+  SetLength(FBandOffsets,BandCount+1);
+  FillChar(FBandOffsets[0],Length(FBandOffsets)*SizeOf(Integer),0);
+  if Length(FFaces)<Length(FTriangles) then SetLength(FFaces,Length(FTriangles));
+  FaceCount:=0;
+  for Triangle in FTriangles do
+  begin
+    A:=@FVertices[Triangle[0]]; B:=@FVertices[Triangle[1]]; C:=@FVertices[Triangle[2]];
+    L:=Min(A^.X,Min(B^.X,C^.X)); R:=Max(A^.X,Max(B^.X,C^.X));
+    T:=Min(A^.Y,Min(B^.Y,C^.Y)); Bottom:=Max(A^.Y,Max(B^.Y,C^.Y));
+    if (R<FBounds.Left) or (L>=FBounds.Right) or (Bottom<FBounds.Top) or (T>=FBounds.Bottom) then Continue;
+    Bounds:=Rect(Trunc(Max(L,FBounds.Left)),Trunc(Max(T,FBounds.Top)),
+      Trunc(Min(R,FBounds.Right-1))+1,Trunc(Min(Bottom,FBounds.Bottom-1))+1);
+    FFaces[FaceCount].Triangle:=Triangle; FFaces[FaceCount].Bounds:=Bounds; Inc(FaceCount);
+    for Band:=Bounds.Top div AW_HAND_BAND_ROWS to (Bounds.Bottom-1) div AW_HAND_BAND_ROWS do
+      Inc(FBandOffsets[Band+1]);
+  end;
+  for Band:=1 to BandCount do Inc(FBandOffsets[Band],FBandOffsets[Band-1]);
+  if Length(FBandFaces)<FBandOffsets[BandCount] then SetLength(FBandFaces,FBandOffsets[BandCount]);
+  Cursor:=Copy(FBandOffsets,0,BandCount);
+  // 奥行きが等しいサンプルでは先に処理した面を採用するため、元のメッシュ順を保つ。
+  for Face:=0 to FaceCount-1 do
+  begin
+    Bounds:=FFaces[Face].Bounds;
+    for Band:=Bounds.Top div AW_HAND_BAND_ROWS to (Bounds.Bottom-1) div AW_HAND_BAND_ROWS do
+    begin
+      FBandFaces[Cursor[Band]]:=Face; Inc(Cursor[Band]);
+    end;
+  end;
+end;
+
+procedure TWritingHand.RasterTriangle(const A,B,C: TProjectedVertex; const Bounds: TRect);
 var U,V: TPointF;
-  Area,InvArea,DX,DY,WB,WC,Depth: Single;
+  Area,InvArea,WA,WB,WC,Depth: Single;
+  DX,DY: array[0..1] of Single;
   Color: TVec3;
   X,Y,X0,X1,Y0,Y1,SX,SY: Integer;
   Samples: PGripSamples;
@@ -178,28 +229,28 @@ begin
   U:=PointF(B.X-A.X,B.Y-A.Y); V:=PointF(C.X-A.X,C.Y-A.Y);
   Area:=U.X*V.Y-U.Y*V.X;
   if Abs(Area)<1E-7 then Exit;
-  Y0:=Max(FBand.Top,Floor(Min(A.Y,Min(B.Y,C.Y))));
-  Y1:=Min(FBand.Bottom-1,Floor(Max(A.Y,Max(B.Y,C.Y))));
-  if Y0>Y1 then Exit;
-  X0:=Max(FBand.Left,Floor(Min(A.X,Min(B.X,C.X))));
-  X1:=Min(FBand.Right-1,Floor(Max(A.X,Max(B.X,C.X))));
-  if X0>X1 then Exit;
+  Y0:=Max(FBand.Top,Bounds.Top); Y1:=Min(FBand.Bottom,Bounds.Bottom)-1;
+  X0:=Bounds.Left; X1:=Bounds.Right-1;
   InvArea:=1/Area;
   for Y:=Y0 to Y1 do
   begin
     Samples:=@FSamples[(Y-FBand.Top)*FBand.Width+X0-FBand.Left];
+    DY[0]:=Y+0.25-A.Y; DY[1]:=Y+0.75-A.Y;
     for X:=X0 to X1 do
     begin
+      DX[0]:=X+0.25-A.X; DX[1]:=X+0.75-A.X;
       for SY:=0 to 1 do for SX:=0 to 1 do
       begin
-        DX:=X+0.25+0.5*SX-A.X; DY:=Y+0.25+0.5*SY-A.Y;
-        WB:=(DX*V.Y-DY*V.X)*InvArea;
-        WC:=(U.X*DY-U.Y*DX)*InvArea;
+        WB:=(DX[SX]*V.Y-DY[SY]*V.X)*InvArea;
+        WC:=(U.X*DY[SY]-U.Y*DX[SX])*InvArea;
         if (WB<0) or (WC<0) or (WB+WC>1) then Continue;
         Depth:=A.Depth+WB*(B.Depth-A.Depth)+WC*(C.Depth-A.Depth);
         Sample:=@Samples^[SY*2+SX];
         if (Sample^.Color<>0) and (Depth<=Sample^.Depth) then Continue;
-        Color:=Add(Scale(A.Color,1-WB-WC),Add(Scale(B.Color,WB),Scale(C.Color,WC)));
+        WA:=1-WB-WC;
+        Color.X:=A.Color.X*WA+(B.Color.X*WB+C.Color.X*WC);
+        Color.Y:=A.Color.Y*WA+(B.Color.Y*WB+C.Color.Y*WC);
+        Color.Z:=A.Color.Z*WA+(B.Color.Z*WB+C.Color.Z*WC);
         Sample^.Depth:=Depth;
         Sample^.Color:=(Cardinal(Round(Color.X)) shl 16) or
           (Cardinal(Round(Color.Y)) shl 8) or Cardinal(Round(Color.Z));
@@ -210,8 +261,8 @@ begin
 end;
 
 procedure TWritingHand.RasterBand(Top,Bottom: Integer);
-var Triangle: THandTriangle;
-  Count: Integer;
+var Face: ^TRasterFace;
+  I,Band,Count: Integer;
 begin
   FBand:=FBounds;
   FBand.Top:=Max(FBand.Top,Top);
@@ -220,8 +271,13 @@ begin
   Count:=FBand.Width*FBand.Height;
   if Length(FSamples)<Count then SetLength(FSamples,Count);
   FillChar(FSamples[0],Count*SizeOf(TGripSamples),0);
-  for Triangle in FTriangles do
-    RasterTriangle(FVertices[Triangle[0]],FVertices[Triangle[1]],FVertices[Triangle[2]]);
+  Band:=FBand.Top div AW_HAND_BAND_ROWS;
+  for I:=FBandOffsets[Band] to FBandOffsets[Band+1]-1 do
+  begin
+    Face:=@FFaces[FBandFaces[I]];
+    RasterTriangle(FVertices[Face^.Triangle[0]],FVertices[Face^.Triangle[1]],
+      FVertices[Face^.Triangle[2]],Face^.Bounds);
+  end;
 end;
 
 function TWritingHand.SamplesAt(X,Y: Integer): PGripSamples;

@@ -117,7 +117,17 @@
                             "file":  [
                                          {
                                              "path":  "{pluginsDir}/SYNC_AutoWriting/SYNC_AutoWriting.auf2",
-                                             "XXH3_128":  "59e941b4da92c6a11a4cdf9c5b094d1b"
+                                             "XXH3_128":  "f079ab96718cccce4bcbab49483465de"
+                                         }
+                                     ]
+                        },
+                        {
+                            "version":  "v1.0.1",
+                            "release_date":  "2026-12-05",
+                            "file":  [
+                                         {
+                                             "path":  "{pluginsDir}/SYNC_AutoWriting/SYNC_AutoWriting.auf2",
+                                             "XXH3_128":  "c5a4a34830aaef6e883f7f19787231cd"
                                          }
                                      ]
                         }

@@ -30,6 +30,9 @@ procedure AddColor(var Item: TFILTER_ITEM_COLOR; Name: PWideChar;
   B, G, R: Byte; X: Byte = 255);
 procedure AddTrack(var Item: TFILTER_ITEM_TRACK; Name: PWideChar;
   Value, S, E, Step: Double);
+// 項目レコードと表示文字列は登録元がプラグインの存続中に保持する。
+procedure AddTrack2(var Item: TFILTER_ITEM_TRACK2; Name: PWideChar;
+  Value, S, E, Step: Double; ZeroDisplay: PWideChar);
 procedure AddCheck(var Item: TFILTER_ITEM_CHECK; Name: PWideChar;
   Value: Byte);
 procedure AddSelect(var Item: TFILTER_ITEM_SELECT; Name: PWideChar;
@@ -165,6 +168,20 @@ begin
   Item.ItemType := 'check';
   Item.Name := Name;
   Item.Value := Value;
+  RegisterItem(@Item);
+end;
+
+procedure AddTrack2(var Item: TFILTER_ITEM_TRACK2; Name: PWideChar;
+  Value, S, E, Step: Double; ZeroDisplay: PWideChar);
+begin
+  Item.Track.ItemType := 'track2';
+  Item.Track.Name := Name;
+  Item.Track.Value := Value;
+  Item.Track.S := S;
+  Item.Track.E := E;
+  Item.Track.Step := Step;
+  Item.ZeroDisplay := ZeroDisplay;
+  Item.SliderRatio := 1.0;
   RegisterItem(@Item);
 end;
 

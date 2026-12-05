@@ -174,6 +174,13 @@ type
     Step     : Double;  // GUI上の変更単位。
   end;
 
+  // SDKの track2 は track と同じ先頭レイアウトに表示設定を追加する。
+  TFILTER_ITEM_TRACK2 = record
+    Track      : TFILTER_ITEM_TRACK;
+    ZeroDisplay: LPCWSTR;
+    SliderRatio: Double;
+  end;
+
   // オン／オフを保持するチェックボックス項目。
   PFILTER_ITEM_CHECK = ^TFILTER_ITEM_CHECK;
   TFILTER_ITEM_CHECK = record

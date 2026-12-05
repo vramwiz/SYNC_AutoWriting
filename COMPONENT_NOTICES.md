@@ -13,6 +13,7 @@ AviUtl2との接続には、VRAMの魔術師が作成したDelphi用SDKを使用
 - **Syncroh2 / SYNC_Lyrics**: `PluginFilterTable.pas` の登録処理の由来。
 - **Aul2AudioFilter**: 編集APIで標準項目へ反映する方式の由来。
 - **SYNC_Hand**（同作者、GPL-3.0-only、コミット `8678454f51d1bf7cfb31a08e0b49a7e98ae4634b`）: `Source/Hand` の3Dメッシュ生成・表面の細部・指の変形処理の由来。自動筆記用に、骨の方向を渡して握り姿勢を生成する処理を追加しています。
+- **AviUtl2PluginLib / SYNC_Mine**（同作者、GPL-3.0-only）: `Source/Lib/HorizontalTrackBar` の設定画面用スライダー。元になった RhythmControls のMITライセンスは下記を参照してください。
 
 setupの配布処理はWeatherFXを参照して継承し、SYNC_AutoWriting用に製品名・パス・カタログとバージョン検証を変更しています。
 
@@ -27,3 +28,29 @@ setupの配布処理はWeatherFXを参照して継承し、SYNC_AutoWriting用�
 Delphi RTL/VCLとWindows GDIを使用します。フォント、AviUtl2本体、Delphi開発環境、外部のペン画像は同梱しません。
 
 設定画面にはDelphi 37.0付属のVCLスタイル「Windows Modern Dark」（Embarcadero）を使用し、AUF2のリソースへ組み込んでいます。スタイルの参照元はRAD Studioの `Styles/WindowsModernDark.vsf` です。
+
+## RhythmControls
+
+```text
+MIT License
+
+Copyright (c) 2026 VRAMの魔術師
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```

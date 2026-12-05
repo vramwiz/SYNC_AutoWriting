@@ -7,7 +7,7 @@
 - Delphi名 `SYNC_AutoWriting`、日本語名「自動筆記」、グループ「SYNC」。本番は1つのAUF2。
 - 仕様は `docs/SPECIFICATION.md`。現在の実装範囲と制限は `docs/IMPLEMENTATION.md`。ユーザー向け操作は `README.md`。
 - setupは初期状態では参照元の5ファイルをそのままコピーした。2026-11-18のユーザー指定によりSYNC_AutoWriting用の配布バッチ・カタログへ更新した。コピー元のZIPは `Win64/ReleasePreparation/OriginalSetup` へ退避した。
-- 現在は初回公開用v1.0.0の準備。v0.1.xは内部の開発・検証番号であり、正式な公開履歴へ引き継がない。外部公開は別途明示依頼時に行う。
+- 正式公開はv1.0.0から開始した。v0.1.xは内部の開発・検証番号であり、正式な公開履歴へ引き継がない。外部公開は別途明示依頼時に行う。
 
 ## 内部番号と公開バージョン（2026-11-18 ユーザー指定）
 
@@ -23,9 +23,9 @@
 - 2026-11-19のユーザー指定により、筆順の個別修正中はビルド・検査と通常フォルダーへのRelease配置まで行う。配布準備を再開する時に、検査済みReleaseを使ってZIPとカタログのハッシュをまとめて更新・照合する。
 - `setup/make_release_zip.bat`から同フォルダーのPowerShellを実行する。通常のRelease AUF2を読み取り、`setup/SYNC_AutoWriting.zip`を作成し、カタログ末尾の`XXH3_128`を梱包した実物から更新する。
 - 本体の`AW_VERSION`とDPROJのWindowsファイル情報を公開番号へそろえる。v1.0.0では製品バージョン1.0.0・ファイルバージョン1.0.0.0。Debugフラグは構成に従う。バッチは内部番号、Debug本体、別製品、JSONとの不一致を拒否する。
-- ZIPは `SYNC_AutoWriting/` 以下のAUF2・README・LICENSE・THIRD_PARTY_NOTICES・書き順データのCCライセンスと、書き順参照のbin・出典・Manifest・元のライセンス表示の計10ファイル。フォント、ユーザー学習、AUP2、開発ログは同梱しない。READMEの画像・ZIP外の開発資料は公開バージョンのGitHubタグへリンクする。
+- ZIPは `SYNC_AutoWriting/` 以下のAUF2・README・LICENSE・COMPONENT_NOTICES・書き順データのCCライセンスと、書き順参照のbin・出典・Manifest・元のライセンス表示の計10ファイル。フォント、ユーザー学習、AUP2、開発ログは同梱しない。READMEの画像・ZIP外の開発資料は公開バージョンのGitHubタグへリンクする。
 - `-ReleaseDirectory`で梱包元を指定できる。xxHashは `Win64/Dependencies/xxHash-0.8.4/xxhsum.exe`、PATH、または`-XxhsumPath`を使用する。ビルド・ホスト起動・ネットワーク公開はバッチから実行しない。
-- JSONの公開日は実際の公開日に合わせる。現在の準備日は2026-11-18。公開日が変わった場合は`release_date`を更新してからZIPとJSONを確認する。
+- JSONの公開日は実際の公開日に合わせる。新しい公開版は履歴の末尾へ追加し、ZIPとJSONを確認する。
 
 ## ビルド
 
@@ -61,7 +61,7 @@ cmd /c 'call "C:\Program Files (x86)\Embarcadero\Studio\37.0\bin\rsvars.bat" && 
 
 - `SYNC_AutoWriting.dpr`: 4エクスポートと最低対応バージョン2011600。
 - `Source/Plugin/Filter/SYNC_AutoWriting_FilterPlugin.pas`: 自動筆記/SYNC、フラグ25、インスタンス所有のロック・描画器・RGBA入出力。
-- `Source/Plugin/Filter/AutoWriting_Parameters.pas`: 15の可視項目と非表示の詳細JSON。文字色は白、手の表示は非表示を初期値とし、ホスト項目と設定画面で共有する。設定コールバック中だけ編集APIを借用し、変更した値だけ対象エフェクトへ反映する。
+- `Source/Plugin/Filter/AutoWriting_Parameters.pas`: 17の可視項目と非表示の詳細JSON。字間・行間はホスト側で管理する。文字色は白、手の表示は非表示を初期値とし、ホスト項目と設定画面で共有する。設定コールバック中だけ編集APIを借用し、変更した値だけ対象エフェクトへ反映する。
 - `Source/Common/AutoWriting_Types.pas`: 設定・文字種・JSON・ホスト改行表現・Unicode単位分解。
 - `Source/Common/AutoWriting_Fonts.pas`: GDIのアウトライン対応確認、65階調マスク、フォント識別、文字キャッシュ。
 - `Source/Common/AutoWriting_Inference.pas`: 細線化・接続方向から経路を推定、画の順序/反転と経路・画間距離の計算。
@@ -536,6 +536,52 @@ cmd /c 'call "C:\Program Files (x86)\Embarcadero\Studio\37.0\bin\rsvars.bat" && 
 
 - 自動筆記本体は手の表示までを仮実装とする。握りの調整は手の演出（SYNC_Hand）側で続ける。
 - 親指・人差し指・中指を伸ばし、薬指と小指を軽く曲げた右手の試作を docs/hand-pose-study.json に記録した。各骨の方向はモデル座標で指定する。手単体の確認画像は Win64/HandPoseStudy/right-hand-study.png。
+
+## ペンサイズのピクセル指定と拡大（2026-12-05）
+
+- AviUtl2側に「ペンサイズ (px)」、設定画面に「ペン（px）」を表示する。拡大率100%でのペン先から後端までを0.01〜1200 pxで指定する。0は自動で、新規エフェクトの全長は160 px。手と影も同じサイズに追従する。
+- 自動では非表示の旧「ペンサイズ」トラックの値と中間点を使用できる。設定画面でサイズを変更した場合は新しいトラックへ反映する。詳細JSONは `penSizePx` を追加し、旧 `penSize` を読み取る。筆記時間と組版はサイズに依存しない。
+- Delphi 37.0のWin64 Debug／Releaseは警告・エラー0。処理検査はDebug 1,368,859項目、Releaseの設定画面とデモ込み検査は1,370,493項目、配置検査は507項目成功。全5種類で160 pxと1200 pxの全長、旧倍率との一致、設定画面の650.25→650.26 pxの反映を確認した。共通の描画69画像は両構成で全て一致した。
+- 検査済みのReleaseを通常フォルダーへ配置した。7,037,440バイト、SHA-256 `60E80E92A71046F0F01EB228CFB9DC487229762830A00EB83CD1CEC0674789B0`。記録は `Win64/LatestVerification` の `PenSizePxDebug`、`PenSizePxRelease`、`ReleaseArtifact.json`。
+
+## 字間・行間のホスト管理と横型スライダー（2026-12-05）
+
+- 「字間 (%)」「行間 (%)」をAviUtl2側に配置した。100%で追加の間隔なし。0の「自動」では旧詳細JSONの間隔を使い、未設定なら字間108%・行間140%相当とする。横書き・縦書きと専用プレビューの組版に反映する。
+- AviUtl2PluginLibの `HorizontalTrackBar` を取り込み、専用設定画面の数値14項目を現在値付きの横型スライダーに変更した。矢印キーによる微調整と、ホイールによる設定欄のスクロールに対応する。
+- Win64 Debug・Releaseは警告・エラー0。処理検査はDebug 1,368,902項目、Releaseの設定画面・デモ込み検査は1,370,536項目、配置検査は513項目成功。描画69画像が両構成で一致し、デモ149フレームは前版と一致した。
+- Releaseを通常フォルダーへ配置し、検査済みビルドとのSHA-256一致を確認した。5,941,760バイト、SHA-256 `9886A445F79386989DFE5E737A5985B02A2E3FD95C77A4BF4B933DCFF9C560F7`。記録は `Win64/LatestVerification` の `SpacingSlidersDebug`、`SpacingSlidersRelease`、`ReleaseArtifact.json`。
+
+## なぞり入力の確定ボタンと下書き保存確認（2026-12-05）
+
+- AIMiraiで対象エフェクトがメイリオになっていることを確認した。「書」のメイリオ用学習は未作成で、字形に合わせた10画の照合は成功した。設定画面を閉じる操作やプレビューへの切り替えで、従来は確定前の下書きが破棄されていた。
+- 「なぞりを確定」を追加し、未保存の画がある状態で文字・タブ・設定画面を離れる際は保存・破棄・編集中の画へ戻る操作を選べるようにした。専用検査EXEで、確定ボタンからの保存、プレビュー切り替えを取り消したときの下書き保持、閉じるときの保存と再読込を確認した。
+- Win64 Debug／Releaseとも警告・エラー0。検査はDebug 1,368,902項目、Releaseは1,370,550項目成功。共通の描画69画像と前版のデモ149フレームが一致した。ログは `Win64/LatestVerification/TraceDraftDebug` と `TraceDraftRelease`。
+- 検査済みReleaseを通常フォルダーへ配置し、SHA-256の一致を確認した。5,944,832バイト、SHA-256 `B7B18F7A3D904DBA5F808A935090788B14AEF28CE5A6697C1C4D71B8DC11D400`。起動中のAviUtl2では再起動後に反映する。
+
+## なぞり入力の自動確定（2026-12-05）
+
+- ユーザー指定で保存確認を廃止した。なぞった画があれば、別の文字やタブへ移るとき、または設定画面を閉じるときに、編集中のフォントと文字の学習データへ自動保存する。Escで未確定の入力を取り消せる。
+- 専用検査EXEでプレビュー切り替え、文字切り替え、設定画面を閉じる3経路の保存を確認した。Win64 Debug／Releaseとも警告・エラー0。Debug 1,368,902項目・Release 1,370,559項目が成功し、描画69画像と前版のデモ149フレームが一致した。
+- 検査済みReleaseを通常フォルダーへ配置した。5,942,784バイト、SHA-256 `F28CAB301805A430FECDD4C2A0D094A99C8800A0645A718C7BF424CBB5B2D3C8`。検査記録は `Win64/LatestVerification` の `TraceAutoSaveDebug` と `TraceAutoSaveRelease`。
+
+## 大きな筆記具の描画軽量化（2026-12-05）
+
+- 影の走査範囲と濃度の計算を軽量化し、表示長1024 px以上のぼかしは縮小面で描いて補間する。拡大した単色の軸の内側は画素中心で照明を計算する。手の三角形を走査帯で絞り、拡大時の手と筆記具は同じ縮小面で奥行きを判定する。
+- フルHDの専用EXEで840.75 px・拡大率182%を計測。通常ビルドの万年筆は平均61.97→21.43 ms、羽ペンは107.36→47.15 ms。計測ビルドの右手付き万年筆は1101.39→131.07 ms。AviUtl2実機のFPSとは区別する。比較画像は `Win64/LatestVerification/LargePenAfter/VisualCheck`。
+- Win64 Debug・Releaseとも警告・エラー0。Debug 1,368,902項目、Release 1,370,559項目の検査が成功。両構成の共通描画69画像と、前版とのデモ149フレームは一致した。前版の共通画像との比較では67枚が一致し、通常サイズの左手は1画素が1階調だけ変化、大サイズの羽ペンは影の補間による違いがあった。
+- 検査済みReleaseを通常フォルダーへ配置し、SHA-256一致を確認した。5,949,440バイト、SHA-256 `D5DBA5EF95133FBCEA534332FD1F84A5C7C6D87C66A4B6D76AF58C0A87EBBC1A`。ビルド・計測・検査の記録は `Win64/LatestVerification/LargePenBefore` と `LargePenAfter`。
+
+## 設定画面を閉じるときの処理（2026-12-05）
+
+- 「なぞりを確定」の前にフォーカスを編集面へ戻す。マウスの捕捉中もシステムの閉じる操作を受け付ける。画面を閉じるときはプレビューを再生成せず、現在の設定値と採用済みの画を保存する。保存できない場合も、理由をデバッグ出力へ記録して画面を閉じる。
+- `Tests/run_tests.ps1 -CloseOnly` で本番AUF2を読み込み、設定変更の直後、確定ボタンの直後、下書きの自動保存、終了時の保存失敗、入力途中のマウス捕捉、確定ボタンで保存失敗した後の再保存を検査した。Win64 Debug・Releaseともビルドの警告・エラー0、各128項目成功。ユーザー指定により、以後のUI検査では描画確認を省略する。
+- 検査済みReleaseを通常フォルダーへ配置し、SHA-256の一致を確認した。5,949,952バイト、SHA-256 `85CC83D439867F1E4EB40395DE260E354F424999D80926251292910D179B0AFB`。記録は `Win64/LatestVerification` の `SettingsCloseDebug` と `SettingsCloseRelease`。起動中のAviUtl2では再起動後に反映する。
+
+## v1.0.1の配布（2026-12-05）
+
+- ペンサイズのpx指定と拡大、字間・行間のAviUtl2側での管理、設定欄のスライダー、なぞりのフォント別自動保存、設定画面を閉じる処理、大きな筆記具や手の描画の軽量化、手の試験表示を収録した。
+- 本体の表示・製品バージョンは1.0.1、ファイルバージョンは1.0.1.0。Win64 Debug・Releaseとも警告・エラー0。画面なしの処理検査は各1,368,902項目、閉じる操作の検査は各128項目成功した。
+- `setup/SYNC_AutoWriting.zip` は10ファイル。ZIP内・通常フォルダー・検査済みReleaseのAUF2はSHA-256 `ADEDFC3D8469C7C04D8012DAABD624EF2EF5BD44C0D26A16DCE3605B9B68AFD8` で一致し、カタログのXXH3-128は `c5a4a34830aaef6e883f7f19787231cd`。v1.0.0のカタログ値も公開済みZIP内AUF2から再計算した `f079ab96718cccce4bcbab49483465de` に訂正した。検査記録は `Win64/LatestVerification/v1.0.1`。
 
 ## AviUtl2カタログ登録時の共通ルール
 

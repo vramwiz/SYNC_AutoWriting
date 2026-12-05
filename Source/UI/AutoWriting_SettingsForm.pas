@@ -17,13 +17,25 @@ implementation
 uses Winapi.Windows, Winapi.Messages, System.SysUtils, System.Classes, System.Types, System.Math, System.UITypes,
   System.Generics.Collections,
   Vcl.Forms, Vcl.Controls, Vcl.StdCtrls, Vcl.ExtCtrls, Vcl.ComCtrls,
-  Vcl.Graphics, Vcl.Dialogs, Vcl.Samples.Spin, Vcl.Menus, Vcl.ImgList, Vcl.NumberBox,
+  Vcl.Graphics, Vcl.Dialogs, Vcl.Menus, Vcl.ImgList, HorizontalTrackBarControl,
   Vcl.Themes, Vcl.Styles, AutoWriting_Fonts,
   AutoWriting_Renderer, AutoWriting_Inference, AutoWriting_Learning, AutoWriting_Editing, AutoWriting_Vertices,
   AutoWriting_Preview, AutoWriting_FontCatalog, AutoWriting_ReferenceFit;
 
 type
   TDarkControlAccess = class(TControl);
+  TWritingValueSlider = class(TDarkHorizontalTrackBar)
+  private
+    FValueLabel: TLabel;
+    FDecimals, FUnits, FInitialPosition: Integer;
+    FInitialValue: Double;
+    FZeroText: string;
+    function GetValue: Double;
+    procedure UpdateReadout;
+  public
+    property Text;
+    property Value: Double read GetValue;
+  end;
   TWritingStrokeListBox = class(TListBox)
   private
     FDropIndex: Integer;
@@ -69,21 +81,21 @@ type
     FPreviewPaint,FEditPaint: TWritingPaintBox;
     FMemo: TMemo;
     FColorButton: TButton;
+    FTraceActions: TPanel;
+    FTraceConfirm: TButton;
     FFontChoice: TComboBox;
     FSettingsScroll: TScrollBox;
     FWheelRemainder: Integer;
     FPen,FHand,FDirection: TComboBox;
     FBold,FItalic: TCheckBox;
-    FSize,FSpeed,FMoveSpeed,FLetter,FLine,FAngle,FLift,FLightX,FLightY: TSpinEdit;
-    FPenSize: TNumberBox;
-    FRatios: array[TCharacterKind] of TSpinEdit;
+    FSize,FPenSize,FSpeed,FMoveSpeed,FAngle,FLift,FLightX,FLightY: TWritingValueSlider;
+    FRatios: array[TCharacterKind] of TWritingValueSlider;
     FChars: TListBox;
     FStrokes: TWritingStrokeListBox;
     FStatus,FTimeLabel,FEditorStatus: TLabel;
     FTimer: TTimer;
     FStart,FPausedAt,FChangedAt,FSingleStart: UInt64;
-    FPaused,FUpdating,FDirty,FSinglePlaying,FSpeedChanged,FAngleChanged,FPathChanged: Boolean;
-    FLightXChanged,FLightYChanged,FPenSizeChanged,FMoveSpeedChanged: Boolean;
+    FPaused,FUpdating,FDirty,FSinglePlaying,FPathChanged: Boolean;
     FDragPoint,FSelectedPoint: Integer;
     FDragIndices: TArray<Integer>;
     FViewScale,FViewX,FViewY: Double;
@@ -138,12 +150,16 @@ type
     procedure StartTrace;
     procedure EndTrace;
     procedure FinishTrace;
+    procedure TraceConfirmClick(Sender: TObject);
+    function SavePendingTrace: Boolean;
     procedure CaptureTracePoint(X,Y: Integer);
     procedure AcceptTraceStroke;
     procedure TraceCaptureLost(Sender: TObject);
     procedure DrawCharacter(Control: TWinControl; Index: Integer; Rect: TRect; State: TOwnerDrawState);
     procedure DrawStroke(Control: TWinControl; Index: Integer; Rect: TRect; State: TOwnerDrawState);
+    procedure WMSysCommand(var Message: TWMSysCommand); message WM_SYSCOMMAND;
     procedure CloseSettings(Sender: TObject; var CanClose: Boolean);
+    procedure PageChanging(Sender: TObject; var AllowChange: Boolean);
     procedure PageChanged(Sender: TObject);
     procedure RestartClick(Sender: TObject);
     procedure FormShown(Sender: TObject);
@@ -158,7 +174,8 @@ type
     procedure CommitEdit(const Before: TGlyphEditState; Save: Boolean=True);
     procedure ApplyHistory(Redo: Boolean);
     procedure DrawPixels(Canvas: TCanvas; const Rect: TRect; const Pixels: TWritingPixels; W,H: Integer);
-    function AddSpin(Parent: TWinControl; const Caption: string; Y,Value,Min,Max: Integer): TSpinEdit;
+    function AddSlider(Parent: TWinControl; const Caption: string; X,Y,W: Integer;
+      Value: Double; MinValue,MaxValue: Integer; Decimals: Integer=0; const ZeroText: string=''): TWritingValueSlider;
     function AddButton(Parent: TWinControl; const Caption: string; X,Y,W: Integer; Event: TNotifyEvent): TButton;
   protected
     procedure MouseWheelHandler(var Message: TMessage); override;
@@ -242,12 +259,35 @@ begin
   if Assigned(FOnPaint) then FOnPaint(Self) else Canvas.FillRect(ClientRect);
 end;
 
-function TWritingSettingsForm.AddSpin(Parent: TWinControl; const Caption: string; Y,Value,Min,Max: Integer): TSpinEdit;
-var L: TLabel;
+function TWritingValueSlider.GetValue: Double;
 begin
-  L:=TLabel.Create(Self); L.Parent:=Parent; L.SetBounds(12,Y+5,204,22); L.Caption:=Caption;
-  Result:=TSpinEdit.Create(Self); Result.Parent:=Parent; Result.SetBounds(232,Y,84,27);
-  Result.MinValue:=Min; Result.MaxValue:=Max; Result.Value:=Value; Result.OnChange:=Changed;
+  if Position=FInitialPosition then Exit(FInitialValue);
+  Result:=Position/FUnits;
+end;
+
+procedure TWritingValueSlider.UpdateReadout;
+begin
+  if (Position=0) and (FZeroText<>'') then FValueLabel.Caption:=FZeroText
+  else FValueLabel.Caption:=FloatToStrF(Value,ffFixed,15,FDecimals);
+end;
+
+function TWritingSettingsForm.AddSlider(Parent: TWinControl; const Caption: string; X,Y,W: Integer;
+  Value: Double; MinValue,MaxValue: Integer; Decimals: Integer; const ZeroText: string): TWritingValueSlider;
+var TitleLabel: TLabel;
+begin
+  Result:=TWritingValueSlider.Create(Self); Result.Parent:=Parent; Result.Text:=Caption;
+  Result.SetBounds(X,Y+16,W,24); Result.UseNativeWheel:=False;
+  Result.FDecimals:=Decimals; Result.FUnits:=Round(IntPower(10,Decimals)); Result.FZeroText:=ZeroText;
+  Result.Max:=MaxValue*Result.FUnits; Result.Min:=MinValue*Result.FUnits;
+  Result.LineSize:=1; Result.PageSize:=10*Result.FUnits;
+  Result.Position:=Round(Value*Result.FUnits); Result.FInitialPosition:=Result.Position; Result.FInitialValue:=Value;
+  Result.PositionToolTip:=ptNone;
+  TitleLabel:=TLabel.Create(Self); TitleLabel.Parent:=Parent; TitleLabel.Caption:=Caption;
+  TitleLabel.SetBounds(X,Y,W-56,18); TitleLabel.FocusControl:=Result;
+  Result.FValueLabel:=TLabel.Create(Self); Result.FValueLabel.Parent:=Parent;
+  Result.FValueLabel.AutoSize:=False; Result.FValueLabel.Alignment:=taRightJustify;
+  Result.FValueLabel.SetBounds(X+W-56,Y,56,18);
+  Result.UpdateReadout; Result.OnChange:=Changed;
 end;
 
 function TWritingSettingsForm.AddButton(Parent: TWinControl; const Caption: string; X,Y,W: Integer; Event: TNotifyEvent): TButton;
@@ -525,15 +565,6 @@ var Bottom,LeftPanel,RightPanel,HelpPanel: TPanel; Scroll: TScrollBox;
     if Control is TWinControl then
       for I:=0 to TWinControl(Control).ControlCount-1 do ApplyPalette(TWinControl(Control).Controls[I]);
   end;
-  function PairSpin(const Caption: string; X,Top,Value,MinValue,MaxValue: Integer): TSpinEdit;
-  var LabelControl: TLabel;
-  begin
-    LabelControl:=TLabel.Create(Self); LabelControl.Parent:=Scroll;
-    LabelControl.SetBounds(X,Top+5,66,20); LabelControl.Caption:=Caption;
-    LabelControl.ShowHint:=True; LabelControl.Hint:=Caption;
-    Result:=TSpinEdit.Create(Self); Result.Parent:=Scroll; Result.SetBounds(X+70,Top,72,27);
-    Result.MinValue:=MinValue; Result.MaxValue:=MaxValue; Result.Value:=Value; Result.OnChange:=Changed;
-  end;
 begin
   inherited CreateNew(nil); FSettings:=S; FUpdating:=True;
   // 旧設定の表示OFFを「無し」へ移し、編集画面の可視性の指定を種類へ統一する。
@@ -558,7 +589,8 @@ begin
   FStatus:=TLabel.Create(Self); FStatus.Parent:=Bottom; FStatus.AutoSize:=False;
   FStatus.SetBounds(12,5,ClientWidth-24,22); FStatus.Anchors:=[akLeft,akTop,akRight]; FStatus.ShowHint:=True;
   FStatus.Caption:='閉じると文章・設定を反映します。Space: 一時停止 / 再開';
-  FPages:=TPageControl.Create(Self); FPages.Parent:=Self; FPages.Align:=alClient; FPages.OnChange:=PageChanged;
+  FPages:=TPageControl.Create(Self); FPages.Parent:=Self; FPages.Align:=alClient;
+  FPages.OnChanging:=PageChanging; FPages.OnChange:=PageChanged;
   FPreviewPage:=TTabSheet.Create(Self); FPreviewPage.PageControl:=FPages; FPreviewPage.Caption:='プレビュー';
   FEditPage:=TTabSheet.Create(Self); FEditPage.PageControl:=FPages; FEditPage.Caption:='書き順編集';
   Scroll:=TScrollBox.Create(Self); Scroll.Parent:=FPreviewPage; Scroll.Align:=alLeft; Scroll.Width:=340;
@@ -578,45 +610,39 @@ begin
   FBold.Caption:='太字'; FBold.Checked:=S.Bold; FBold.OnClick:=FontChanged;
   FItalic:=TCheckBox.Create(Self); FItalic.Parent:=Scroll; FItalic.SetBounds(268,162,50,27);
   FItalic.Caption:='斜体'; FItalic.Checked:=S.Italic; FItalic.OnClick:=FontChanged;
-  FSize:=PairSpin('基準サイズ',12,202,Round(S.FontSize),12,256);
-  L:=TLabel.Create(Self); L.Parent:=Scroll; L.SetBounds(174,207,66,22); L.Caption:='ペン（%）';
-  FPenSize:=TNumberBox.Create(Self); FPenSize.Parent:=Scroll; FPenSize.SetBounds(244,202,72,27);
-  FPenSize.Mode:=nbmFloat; FPenSize.Decimal:=2; FPenSize.MinValue:=30; FPenSize.MaxValue:=300;
-  FPenSize.SmallStep:=0.01; FPenSize.LargeStep:=1; FPenSize.Value:=S.PenSize*100; FPenSize.OnChangeValue:=Changed;
-  FPenSize.ShowHint:=True; FPenSize.Hint:='100で標準、0.01刻み。AviUtl2側の「ペンサイズ」と共通です。';
-  FSpeed:=AddSpin(Scroll,'ペン速度（px / 秒）',236,Round(S.Speed),1,10000);
-  FMoveSpeed:=AddSpin(Scroll,'ペンの移動速度（0＝連動）',270,Round(S.MoveSpeed),0,10000);
+  FSize:=AddSlider(Scroll,'基準サイズ',12,200,142,S.FontSize,12,256);
+  FPenSize:=AddSlider(Scroll,'ペン（px）',174,200,142,S.PenSizePx,0,AW_PEN_SIZE_MAX_PX,2,'自動');
+  FPenSize.ShowHint:=True; FPenSize.Hint:=Format('拡大率100%%でのペンの全長。0は自動（旧設定のサイズまたは%d px）。',
+    [AW_PEN_SIZE_DEFAULT_PX]);
+  FSpeed:=AddSlider(Scroll,'ペン速度（px / 秒）',12,242,304,S.Speed,1,10000);
+  FMoveSpeed:=AddSlider(Scroll,'ペンの移動速度（px / 秒）',12,284,304,S.MoveSpeed,0,10000,0,'連動');
   FMoveSpeed.ShowHint:=True; FMoveSpeed.Hint:='次の文字へ移る間の速度（px / 秒）。0でペン速度に連動します。';
-  L:=TLabel.Create(Self); L.Parent:=Scroll; L.SetBounds(12,309,150,22); L.Caption:='筆記具';
-  FPen:=TComboBox.Create(Self); FPen.Parent:=Scroll; FPen.SetBounds(142,306,174,27); FPen.Style:=csDropDownList; FPen.Sorted:=False;
+  L:=TLabel.Create(Self); L.Parent:=Scroll; L.SetBounds(12,331,150,22); L.Caption:='筆記具';
+  FPen:=TComboBox.Create(Self); FPen.Parent:=Scroll; FPen.SetBounds(142,328,174,27); FPen.Style:=csDropDownList; FPen.Sorted:=False;
   for P in AW_PEN_ORDER do FPen.Items.Add(string(AW_PEN_NAMES[P]));
   FPen.ItemIndex:=PenChoiceIndex(FSettings.Pen); FPen.OnChange:=Changed;
-  L:=TLabel.Create(Self); L.Parent:=Scroll; L.SetBounds(12,343,130,22); L.Caption:='手の表示';
-  FHand:=TComboBox.Create(Self); FHand.Parent:=Scroll; FHand.SetBounds(142,340,174,27);
+  L:=TLabel.Create(Self); L.Parent:=Scroll; L.SetBounds(12,365,130,22); L.Caption:='手の表示';
+  FHand:=TComboBox.Create(Self); FHand.Parent:=Scroll; FHand.SetBounds(142,362,174,27);
   FHand.Name:='WritingHandMode'; FHand.Style:=csDropDownList;
   for Hand:=Low(TWritingHandMode) to High(TWritingHandMode) do FHand.Items.Add(string(AW_HAND_NAMES[Hand]));
   FHand.ItemIndex:=Ord(S.Hand); FHand.OnChange:=Changed;
-  FColorButton:=AddButton(Scroll,'文字色を選択',12,373,304,PickColor);
-  L:=TLabel.Create(Self); L.Parent:=Scroll; L.SetBounds(12,417,130,22); L.Caption:='文字の向き';
-  FDirection:=TComboBox.Create(Self); FDirection.Parent:=Scroll; FDirection.SetBounds(142,412,174,27);
+  FColorButton:=AddButton(Scroll,'文字色を選択',12,395,304,PickColor);
+  L:=TLabel.Create(Self); L.Parent:=Scroll; L.SetBounds(12,439,130,22); L.Caption:='文字の向き';
+  FDirection:=TComboBox.Create(Self); FDirection.Parent:=Scroll; FDirection.SetBounds(142,434,174,27);
   FDirection.Style:=csDropDownList; FDirection.Items.AddStrings(['横書き','縦書き']); FDirection.ItemIndex:=Ord(S.Vertical); FDirection.OnChange:=Changed;
-  FLetter:=PairSpin('字間（%）',12,451,Round(S.LetterGap*100),-50,300);
-  FLine:=PairSpin('行間（%）',174,451,Round(S.LineGap*100),0,400);
-  L:=TLabel.Create(Self); L.Parent:=Scroll; L.SetBounds(12,493,300,22); L.Caption:='文字種別のサイズ比率';
-  Y:=523;
+  L:=TLabel.Create(Self); L.Parent:=Scroll; L.SetBounds(12,474,300,22); L.Caption:='文字種別のサイズ比率（%）';
+  Y:=502;
   for K:=Low(K) to High(K) do
-  begin
-    FRatios[K]:=PairSpin(KIND_NAMES[K]+'%',12+(Ord(K) mod 2)*162,Y+(Ord(K) div 2)*34,Round(S.Ratios[K]*100),30,200);
-  end;
-  Inc(Y,114);
-  FAngle:=PairSpin('角度（°）',12,Y,Round(S.PenAngle),-180,180);
+    FRatios[K]:=AddSlider(Scroll,KIND_NAMES[K],12+(Ord(K) mod 2)*162,Y+(Ord(K) div 2)*42,142,S.Ratios[K]*100,30,200);
+  Inc(Y,132);
+  FAngle:=AddSlider(Scroll,'角度（°）',12,Y,142,S.PenAngle,-180,180,1);
   FAngle.ShowHint:=True; FAngle.Hint:='正の値で右へ傾きます。左利きでは手と筆記具の向きが左右反転します。';
-  FLift:=PairSpin('持上げ高さ',174,Y,Round(S.LiftHeight),0,80);
-  FLightX:=PairSpin('光源X',12,Y+34,Round(S.LightX),-400,400);
-  FLightY:=PairSpin('光源Y',174,Y+34,Round(S.LightY),-400,400);
+  FLift:=AddSlider(Scroll,'持上げ高さ',174,Y,142,S.LiftHeight,0,80);
+  FLightX:=AddSlider(Scroll,'光源X',12,Y+42,142,S.LightX,-400,400);
+  FLightY:=AddSlider(Scroll,'光源Y',174,Y+42,142,S.LightY,-400,400);
   FLightX.ShowHint:=True; FLightX.Hint:='ペン先を基準にした光源方向。左から照らすと影が右へ伸びます。AviUtl2側と共通です。';
   FLightY.ShowHint:=True; FLightY.Hint:='ペン先を基準にした光源方向。上から照らすと影が下へ伸びます。AviUtl2側と共通です。';
-  L:=TLabel.Create(Self); L.Parent:=Scroll; L.AutoSize:=False; L.SetBounds(12,Y+72,304,52); L.WordWrap:=True;
+  L:=TLabel.Create(Self); L.Parent:=Scroll; L.AutoSize:=False; L.SetBounds(12,Y+88,304,52); L.WordWrap:=True;
   L.Caption:='インストール済みのフォントを使用します。文字形状は保持し、書き順だけを推定・学習します。筆圧や高度な縦組みは今後調整します。';
   HelpPanel:=TPanel.Create(Self); HelpPanel.Parent:=FPreviewPage; HelpPanel.Align:=alBottom; HelpPanel.Height:=50; HelpPanel.BevelOuter:=bvNone;
   FTimeLabel:=TLabel.Create(Self); FTimeLabel.Parent:=HelpPanel; FTimeLabel.AutoSize:=False;
@@ -637,6 +663,9 @@ begin
   FStrokes.OnDragOver:=StrokeDragOver; FStrokes.OnDragDrop:=StrokeDragDrop;
   FStrokes.OnStartDrag:=StrokeStartDrag; FStrokes.OnEndDrag:=StrokeEndDrag; FStrokes.OnContextPopup:=StrokeContext;
   HelpPanel:=TPanel.Create(Self); HelpPanel.Parent:=FEditPage; HelpPanel.Align:=alBottom; HelpPanel.Height:=78; HelpPanel.BevelOuter:=bvNone;
+  FTraceActions:=TPanel.Create(Self); FTraceActions.Parent:=HelpPanel; FTraceActions.Align:=alRight;
+  FTraceActions.Width:=140; FTraceActions.BevelOuter:=bvNone; FTraceActions.Visible:=False;
+  FTraceConfirm:=AddButton(FTraceActions,'なぞりを確定',8,8,124,TraceConfirmClick);
   FEditorStatus:=TLabel.Create(Self); FEditorStatus.Parent:=HelpPanel; FEditorStatus.Align:=alClient;
   FEditorStatus.AutoSize:=False; FEditorStatus.ShowHint:=True;
   FEditorStatus.WordWrap:=True; FEditorStatus.Caption:='文字を選択してください。Space: 1文字を再生 / 停止。画を選び、中央の経路点をドラッグして補正できます。';
@@ -706,30 +735,20 @@ end;
 procedure TWritingSettingsForm.ReadControls;
 var K: TCharacterKind;
 begin
-  FSettings.Text:=Copy(FMemo.Text,1,AW_MAX_TEXT); FSettings.FontSize:=FSize.Value;
-  if FSpeedChanged then FSettings.Speed:=FSpeed.Value;
-  if FMoveSpeedChanged then FSettings.MoveSpeed:=FMoveSpeed.Value;
+  FSettings.Text:=Copy(FMemo.Text,1,AW_MAX_TEXT);
+  FSettings.FontSize:=FSize.Value; FSettings.Speed:=FSpeed.Value; FSettings.MoveSpeed:=FMoveSpeed.Value;
   FSettings.Pen:=AW_PEN_ORDER[EnsureRange(FPen.ItemIndex,Low(AW_PEN_ORDER),High(AW_PEN_ORDER))];
   FSettings.Hand:=TWritingHandMode(EnsureRange(FHand.ItemIndex,Ord(Low(TWritingHandMode)),Ord(High(TWritingHandMode))));
   FSettings.Vertical:=FDirection.ItemIndex=1; FSettings.ShowPen:=True;
-  FSettings.LetterGap:=FLetter.Value/100; FSettings.LineGap:=FLine.Value/100;
   for K:=Low(K) to High(K) do FSettings.Ratios[K]:=FRatios[K].Value/100;
-  if FPenSizeChanged then FSettings.PenSize:=FPenSize.ValueFloat/100;
-  FSettings.LiftHeight:=FLift.Value;
-  if FAngleChanged then FSettings.PenAngle:=FAngle.Value;
-  if FLightXChanged then FSettings.LightX:=FLightX.Value;
-  if FLightYChanged then FSettings.LightY:=FLightY.Value;
+  FSettings.PenSizePx:=FPenSize.Value; FSettings.LiftHeight:=FLift.Value;
+  FSettings.PenAngle:=FAngle.Value; FSettings.LightX:=FLightX.Value; FSettings.LightY:=FLightY.Value;
 end;
 
 procedure TWritingSettingsForm.Changed(Sender: TObject);
 begin
   if FUpdating then Exit;
-  if Sender=FSpeed then FSpeedChanged:=True;
-  if Sender=FMoveSpeed then FMoveSpeedChanged:=True;
-  if Sender=FAngle then FAngleChanged:=True;
-  if Sender=FLightX then FLightXChanged:=True;
-  if Sender=FLightY then FLightYChanged:=True;
-  if Sender=FPenSize then FPenSizeChanged:=True;
+  if Sender is TWritingValueSlider then TWritingValueSlider(Sender).UpdateReadout;
   FDirty:=True; FChangedAt:=GetTickCount64;
 end;
 
@@ -889,6 +908,9 @@ end;
 procedure TWritingSettingsForm.RestartClick(Sender: TObject);
 begin FStart:=GetTickCount64; FPaused:=False; FPreviewPaint.Invalidate end;
 
+procedure TWritingSettingsForm.PageChanging(Sender: TObject; var AllowChange: Boolean);
+begin AllowChange:=SavePendingTrace end;
+
 procedure TWritingSettingsForm.PageChanged(Sender: TObject);
 begin
   if FDirty then Rebuild;
@@ -898,6 +920,12 @@ end;
 procedure TWritingSettingsForm.SelectCharacter(Sender: TObject);
 var Key: string;
 begin
+  if (Sender=FChars) and (FTraceSource<>nil) and (FCurrent<>nil) then
+  begin
+    if (FChars.ItemIndex>=0) and (FChars.Items[FChars.ItemIndex]=FCurrent.Character) then Exit;
+    if not SavePendingTrace then
+    begin FChars.ItemIndex:=FChars.Items.IndexOf(FCurrent.Character); Exit end;
+  end;
   EndTrace;
   FCurrent:=nil; FSinglePlaying:=False; FDragPoint:=-1; FSelectedPoint:=-1;
   if FChars.ItemIndex>=0 then FCurrent:=FEditEngine.Glyph(FChars.Items[FChars.ItemIndex]);
@@ -938,11 +966,13 @@ var Text,State: string;
 begin
   if FEditorMenu<>nil then MenuPopup(FEditorMenu);
   if FStrokeMenu<>nil then MenuPopup(FStrokeMenu);
+  FTraceActions.Visible:=FTraceSource<>nil;
+  FTraceConfirm.Enabled:=Length(FTraceStrokes)>0;
   if FCurrent=nil then begin FEditorStatus.Caption:='文字を選択してください。'; Exit end;
   if FTraceSource<>nil then
   begin
-    Text:=Format('%s — なぞり入力中（%d画）',[FCurrent.Character,Length(FTraceStrokes)])+sLineBreak+
-      '左ドラッグ1回で1画、点はクリック。右クリック／F2で確定して書き順を置換。Escで取消。';
+    Text:=Format('%s / %s — なぞり入力中（%d画）',[FCurrent.FontFace,FCurrent.Character,Length(FTraceStrokes)])+sLineBreak+
+      '左ドラッグ1回で1画、点はクリック。「なぞりを確定」か編集画面を離れると保存。Escで取消。';
     FEditorStatus.Caption:=Text; FEditorStatus.Hint:=Text;
     Exit;
   end;
@@ -1025,7 +1055,10 @@ var Before: TGlyphEditState;
 begin
   if Length(FTraceStrokes)=0 then
   begin
-    EndTrace; UpdateStrokeList; FEditPaint.Invalidate; Exit;
+    UpdateEditorStatus;
+    FEditorStatus.Caption:=FEditorStatus.Caption+sLineBreak+'確定できる画がありません。文字の線をなぞってください。';
+    FEditorStatus.Hint:=FEditorStatus.Caption;
+    Exit;
   end;
   Before:=CaptureGlyphState(FCurrent);
   try
@@ -1036,12 +1069,27 @@ begin
     on E: Exception do
     begin
       RestoreGlyphState(FCurrent,Before);
-      MessageDlg('学習を保存できませんでした。'+sLineBreak+E.Message,mtError,[mbOK],0);
+      FEditorStatus.Caption:='学習を保存できませんでした。'+sLineBreak+E.Message;
+      FEditorStatus.Hint:=FEditorStatus.Caption;
       Exit;
     end;
   end;
   EndTrace;
   CommitEdit(Before,False);
+end;
+
+procedure TWritingSettingsForm.TraceConfirmClick(Sender: TObject);
+begin
+  // 確定するとボタンのパネルが隠れるため、先に編集面へフォーカスを戻す。
+  if FEditPaint.CanFocus then FEditPaint.SetFocus;
+  FinishTrace;
+end;
+
+function TWritingSettingsForm.SavePendingTrace: Boolean;
+begin
+  if (FTraceSource=nil) or (Length(FTraceStrokes)=0) then Exit(True);
+  FinishTrace;
+  Result:=FTraceSource=nil;
 end;
 
 procedure TWritingSettingsForm.CaptureTracePoint(X,Y: Integer);
@@ -1421,12 +1469,35 @@ begin
   C.Brush.Style:=bsSolid;
 end;
 
-procedure TWritingSettingsForm.CloseSettings(Sender: TObject; var CanClose: Boolean);
+procedure TWritingSettingsForm.WMSysCommand(var Message: TWMSysCommand);
 begin
-  CanClose:=False;
+  if (Message.CmdType and $FFF0)=SC_CLOSE then
+  begin
+    // マウスを捕捉していても、システムの閉じる操作をモーダルフォームの終了へ渡す。
+    Close;
+    Message.Result:=0;
+  end else inherited;
+end;
+
+procedure TWritingSettingsForm.CloseSettings(Sender: TObject; var CanClose: Boolean);
+var Pending: TWritingGlyph;
+begin
+  CanClose:=True;
+  FTimer.Enabled:=False; FUpdating:=True; FDirty:=False;
   try
-    ReadControls; FPreview.Prepare(FSettings); CanClose:=True;
-  except on E: Exception do MessageDlg(E.Message,mtError,[mbOK],0) end;
+    FEditPaint.MouseCapture:=False;
+    ReadControls;
+  except on E: Exception do OutputDebugString(PChar('SYNC_AutoWriting close settings: '+E.Message)) end;
+  if (FTraceSource=nil) or (FCurrent=nil) or (Length(FTraceStrokes)=0) then Exit;
+  // 閉じるときは採用済みの点列だけを保存し、描画・履歴・コントロールを更新しない。
+  try
+    Pending:=TWritingGlyph.Create;
+    try
+      Pending.FontID:=FCurrent.FontID; Pending.FontFace:=FCurrent.FontFace; Pending.Character:=FCurrent.Character;
+      Pending.Strokes:=FTraceStrokes;
+      SaveGlyphLearning(Pending);
+    finally Pending.Free end;
+  except on E: Exception do OutputDebugString(PChar('SYNC_AutoWriting close trace: '+E.Message)) end;
 end;
 
 function EditWritingSettings(var Settings: TWritingSettings): Boolean;

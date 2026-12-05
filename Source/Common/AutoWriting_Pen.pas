@@ -26,6 +26,9 @@ function PenLight(LightX,LightY,AxisX,AxisY,Side: Double): TPenLight;
 // RGBが0なら輪郭の外。Depthは同じサンプルにある手との奥行き比較に使用する。
 function SamplePen(Pen: TPenKind; U,V,Len: Double; const Light: TPenLight;
   out Depth: Double): Cardinal;
+// 拡大時に、縁や材質の境界から離れた単色の軸だけ画素中心の色を返す。
+function TrySamplePenBody(Pen: TPenKind; U,V,Margin,Len: Double; const Light: TPenLight;
+  out Color: Cardinal): Boolean; inline;
 
 implementation
 
@@ -247,8 +250,11 @@ begin
   // 楕円断面の前面をサンプリングする。幅が変化する先端や末端にも軸方向の法線が付く。
   Along:=-Flatten*SectionsPerPixel*(B.Width-A.Width+Across*(B.Center-A.Center));
   Across:=Across*Flatten+Relief;
-  NormalScale:=1/Sqrt(Max(1E-12,Sqr(Along)+Sqr(Across)+Sqr(Front)));
-  Along:=Along*NormalScale; Across:=Across*NormalScale; Front:=Front*NormalScale;
+  if (Along<>0) or (Flatten<>1) or (Relief<>0) then
+  begin
+    NormalScale:=1/Sqrt(Max(1E-12,Sqr(Along)+Sqr(Across)+Sqr(Front)));
+    Along:=Along*NormalScale; Across:=Across*NormalScale; Front:=Front*NormalScale;
+  end;
   Diffuse:=0.50+0.43*Max(0.0,Light.Along*Along+Light.Across*Across+Light.Front*Front)+0.12*Front;
   Glint:=Max(0.0,Light.HalfAlong*Along+Light.HalfAcross*Across+Light.HalfFront*Front);
   Glint:=Gloss*Sqr(Sqr(Sqr(Glint)));
@@ -256,6 +262,22 @@ begin
   Glint:=Glint*255;
   Result:=(ShadeChannel(Base shr 16,Diffuse,Glint) shl 16) or
     (ShadeChannel(Base shr 8,Diffuse,Glint) shl 8) or ShadeChannel(Base,Diffuse,Glint);
+end;
+
+function TrySamplePenBody(Pen: TPenKind; U,V,Margin,Len: Double; const Light: TPenLight;
+  out Color: Cardinal): Boolean;
+var First,Last,Core,Depth: Double;
+begin
+  case Pen of
+    pkPencil: begin First:=11; Last:=63.875; Core:=3.2 end;
+    pkBallpoint: begin First:=23; Last:=52; Core:=2.8 end;
+    pkFountain: begin First:=20.5; Last:=72; Core:=3.6 end;
+    pkBrush: begin First:=25; Last:=75; Core:=2.2 end;
+  else Exit(False);
+  end;
+  if (U<=First+Margin) or (U>=Last-Margin) or (Abs(V)+Margin>=Core) then Exit(False);
+  Color:=SamplePen(Pen,U,V,Len,Light,Depth);
+  Result:=Color<>0;
 end;
 
 initialization

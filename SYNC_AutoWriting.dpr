@@ -29,6 +29,8 @@ uses
   AutoWriting_Hand in 'Source\Common\AutoWriting_Hand.pas',
   AutoWriting_Pen in 'Source\Common\AutoWriting_Pen.pas',
   AutoWriting_Renderer in 'Source\Common\AutoWriting_Renderer.pas',
+  HorizontalTrackBarRenderer in 'Source\Lib\HorizontalTrackBar\HorizontalTrackBarRenderer.pas',
+  HorizontalTrackBarControl in 'Source\Lib\HorizontalTrackBar\HorizontalTrackBarControl.pas',
   AutoWriting_SettingsForm in 'Source\UI\AutoWriting_SettingsForm.pas',
   AutoWriting_Parameters in 'Source\Plugin\Filter\AutoWriting_Parameters.pas',
   SYNC_AutoWriting_FilterPlugin in 'Source\Plugin\Filter\SYNC_AutoWriting_FilterPlugin.pas';

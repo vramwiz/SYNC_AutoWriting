@@ -42,17 +42,17 @@
         <GenDll>true</GenDll>
         <DCC_ExeOutput>.\$(Platform)\$(Config)</DCC_ExeOutput>
         <DCC_Namespace>System;Xml;Data;Datasnap;Web;Soap;Winapi;Vcl;$(DCC_Namespace)</DCC_Namespace>
-        <DCC_UnitSearchPath>.\Source\Common;.\Source\Hand;.\Source\Lib;.\Source\Lib\FilterTable;.\Source\Plugin\Filter;.\Source\UI;$(DCC_UnitSearchPath)</DCC_UnitSearchPath>
+        <DCC_UnitSearchPath>.\Source\Common;.\Source\Hand;.\Source\Lib;.\Source\Lib\FilterTable;.\Source\Lib\HorizontalTrackBar;.\Source\Plugin\Filter;.\Source\UI;$(DCC_UnitSearchPath)</DCC_UnitSearchPath>
         <SanitizedProjectName>SYNC_AutoWriting</SanitizedProjectName>
         <Custom_Styles>&quot;Windows Modern Dark|VCLSTYLE|$(BDSCOMMONDIR)\Styles\WindowsModernDark.vsf&quot;</Custom_Styles>
         <VerInfo_IncludeVerInfo>true</VerInfo_IncludeVerInfo>
         <VerInfo_MajorVer>1</VerInfo_MajorVer>
         <VerInfo_MinorVer>0</VerInfo_MinorVer>
-        <VerInfo_Release>0</VerInfo_Release>
+        <VerInfo_Release>1</VerInfo_Release>
         <VerInfo_Build>0</VerInfo_Build>
         <VerInfo_DLL>true</VerInfo_DLL>
         <VerInfo_Locale>1041</VerInfo_Locale>
-        <VerInfo_Keys>CompanyName=VRAMの魔術師;FileDescription=自動筆記;FileVersion=1.0.0.0;InternalName=SYNC_AutoWriting;LegalCopyright=Copyright (c) 2026 VRAMの魔術師;OriginalFilename=SYNC_AutoWriting.auf2;ProductName=SYNC_AutoWriting;ProductVersion=1.0.0</VerInfo_Keys>
+        <VerInfo_Keys>CompanyName=VRAMの魔術師;FileDescription=自動筆記;FileVersion=1.0.1.0;InternalName=SYNC_AutoWriting;LegalCopyright=Copyright (c) 2026 VRAMの魔術師;OriginalFilename=SYNC_AutoWriting.auf2;ProductName=SYNC_AutoWriting;ProductVersion=1.0.1</VerInfo_Keys>
     </PropertyGroup>
     <PropertyGroup Condition="'$(Cfg_1)'!=''">
         <DCC_DebugDCUs>true</DCC_DebugDCUs>
@@ -94,7 +94,7 @@
         <Manifest_File>(なし)</Manifest_File>
         <AppDPIAwarenessMode>none</AppDPIAwarenessMode>
         <DCC_ExeOutput>C:\ProgramData\aviutl2\Plugin\SYNC_AutoWriting\</DCC_ExeOutput>
-        <Debugger_HostApplication>D:\aviutl2_v2.1.16\aviutl2.exe</Debugger_HostApplication>
+        <Debugger_HostApplication>D:\aviutl2_v2.1.17\aviutl2.exe</Debugger_HostApplication>
     </PropertyGroup>
     <ItemGroup>
         <DelphiCompile Include="$(MainSource)">
@@ -122,6 +122,8 @@
         <DCCReference Include="Source\Common\AutoWriting_Hand.pas"/>
         <DCCReference Include="Source\Common\AutoWriting_Pen.pas"/>
         <DCCReference Include="Source\Common\AutoWriting_Renderer.pas"/>
+        <DCCReference Include="Source\Lib\HorizontalTrackBar\HorizontalTrackBarRenderer.pas"/>
+        <DCCReference Include="Source\Lib\HorizontalTrackBar\HorizontalTrackBarControl.pas"/>
         <DCCReference Include="Source\UI\AutoWriting_SettingsForm.pas"/>
         <DCCReference Include="Source\Plugin\Filter\AutoWriting_Parameters.pas"/>
         <DCCReference Include="Source\Plugin\Filter\SYNC_AutoWriting_FilterPlugin.pas"/>
